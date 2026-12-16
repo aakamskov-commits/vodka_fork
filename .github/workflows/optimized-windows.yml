@@ -36,7 +36,7 @@ jobs:
       - name: Install launcher tooling
         shell: pwsh
         run: |
-          npm install --global pnpm@11
+          npm install --global pnpm@11.21.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -44,27 +44,35 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
-          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests')) {
-            cargo test --locked -p larp-gpu --lib $filter
+          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests')) {
+            python scripts/optimized/check-tests.py -p larp-gpu --lib $filter
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          cargo test --locked -p larp-gpu --lib --features diagnostics memory::tests
+          python scripts/optimized/check-tests.py -p larp-gpu --lib --features diagnostics memory::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test XMem arenas
         shell: pwsh
         run: |
-          cargo test --locked -p larp-hle --lib small_block_tests -- --test-threads=1
+          python scripts/optimized/check-tests.py -p larp-hle --lib small_block_tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/optimized/check-tests.py -p larp-hle --lib inflate_cache::tests -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run shader translator tests
         shell: pwsh
         run: |
-          cargo test --locked -p larp-shader --lib
+          python scripts/optimized/check-tests.py -p larp-shader --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p larp-gpu --test v072_cache_compat translation_inputs
+          python scripts/optimized/check-tests.py -p larp-gpu --test v072_cache_compat -- --skip shipped_replacements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable Windows package
         shell: pwsh
-        run: ./scripts/build-release.ps1 -SkipInstaller
+        run: |
+          ./scripts/build-release.ps1 -SkipInstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash dist/vodka-win64.zip -Algorithm SHA256).Hash
+          if ((Get-Content dist/SHA256SUMS.txt) -notcontains "$hash  vodka-win64.zip") {
+            throw "Portable ZIP checksum missing or incorrect"
+          }
       - name: Upload test package (not a public release)
         uses: actions/upload-artifact@v4
         with:
