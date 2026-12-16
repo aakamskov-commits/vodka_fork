@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import re
+import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,7 +93,11 @@ def metrics(session):
         "memory_summaries": len(samples),
         "median_used_mib": median(s["card_mb"] for s in samples),
         "peak_reported_mib": max(max(s["card_mb"], s.get("window_peak_card_mib", 0)) for s in samples),
-        "min_paired_headroom_mib": min(s.get("min_headroom_mb", s["budget_mb"] - s["card_mb"]) for s in samples),
+        "min_paired_headroom_mib": min(
+            (s.get("min_headroom_mb", s["budget_mb"] - s["card_mb"])
+             for s in samples if s["budget_mb"] > 0 or "min_headroom_mb" in s),
+            default=None,
+        ),
         "pressure_summary_counts": dict(sorted(levels.items())),
         "budget_window_observations": count,
         "at_budget_window_observations": over,
@@ -110,6 +115,29 @@ def around(session, when, seconds):
         "summaries": [s for s in session["samples"] if abs((s["time"] - when).total_seconds()) <= seconds],
         "events": [e for e in session["events"] if abs((e["time"] - when).total_seconds()) <= seconds],
     }
+
+
+def portable_session(session):
+    """Keep only known numeric measurements and fixed event categories."""
+    return {
+        "start": session["start"], "end": session["end"],
+        "samples": [
+            {"time": row["time"], **{k: row[k] for k in KEYS if k in row}}
+            for row in session["samples"]
+        ],
+        "events": [{"time": e["time"], "kind": e["kind"]} for e in session["events"]],
+    }
+
+
+def write_bundle(path, selected, when, radius):
+    with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        for i, original in enumerate(selected, 1):
+            session = portable_session(original)
+            report = metrics(session)
+            if when is not None:
+                report["near_marker"] = around(session, when, radius)
+            for name, data in (("summary", report), ("timeline", session)):
+                archive.writestr(f"session-{i}/{name}.json", json.dumps(data, default=str, indent=2))
 
 
 def self_test():
@@ -130,6 +158,17 @@ def self_test():
     assert metrics(runs[1])["peak_reported_mib"] == 10300
     assert metrics(runs[1])["event_counts"]["hitch"] == 1
     assert len(around(runs[1], stamp(sample[-1]), 20)["events"]) == 1
+    from tempfile import TemporaryDirectory
+    runs[0]["samples"][0]["private_id"] = 123456
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "report.zip"
+        write_bundle(path, runs, None, 60)
+        with zipfile.ZipFile(path) as archive:
+            assert len(archive.namelist()) == 4
+            assert all(b"private_id" not in archive.read(n) for n in archive.namelist())
+            assert json.loads(archive.read("session-2/summary.json"))["peak_reported_mib"] == 10300
+    missing = sessions(["2026-01-01T10:00:10Z card memory summary card_mb=9000 budget_mb=0"])
+    assert metrics(missing[0])["min_paired_headroom_mib"] is None
     print("Self-test passed")
 
 
@@ -139,6 +178,7 @@ def main():
     p.add_argument("--all", action="store_true", help="Summarize every session with memory telemetry")
     p.add_argument("--at", help="Flicker timestamp, ISO 8601 with explicit offset or Z")
     p.add_argument("--radius", type=int, default=60, help="Event window in seconds")
+    p.add_argument("--bundle", type=Path, help="Create a new local ZIP of allowlisted telemetry")
     p.add_argument("--csv", type=Path, help="Save summary samples from selected sessions")
     p.add_argument("--self-test", action="store_true")
     args = p.parse_args()
@@ -154,6 +194,7 @@ def main():
     if not runs:
         p.error("No card memory summaries found")
     selected = runs if args.all else runs[-1:]
+    when = None
     if args.at:
         try:
             when = datetime.fromisoformat(args.at.replace("Z", "+00:00"))
@@ -170,6 +211,11 @@ def main():
     if args.at:
         for report, session in zip(output, selected):
             report["near_marker"] = around(session, when, args.radius)
+    if args.bundle:
+        try:
+            write_bundle(args.bundle, selected, when, args.radius)
+        except FileExistsError:
+            p.error("Bundle already exists, choose another name")
     if args.csv:
         rows = [{"session": i, **row} for i, session in enumerate(selected, 1) for row in session["samples"]]
         columns = ["session", "time", *KEYS]
