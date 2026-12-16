@@ -623,7 +623,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
     let (heaps, taken) = crate::texheap::blocks()
         .zip(crate::texheap::bytes())
         .map_or((0, 0), |([_, pooled, all], [_, taken])| (pooled, taken.saturating_sub(all.saturating_sub(pooled))));
-    let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
+    let [moved, moved_bytes, dropped, mip_no_fit, mip_rejected, mip_other] = crate::mips::compacted();
     let a = crate::hostmem::now();
     let pools = a
         .largest(crate::hostmem::Place::Card)
@@ -666,7 +666,11 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         moved,
         moved_mb = mb(moved_bytes),
         dropped,
-        no_room,
+        // Preserve the aggregate for older log readers.
+        no_room = mip_no_fit + mip_rejected + mip_other,
+        mip_no_fit,
+        mip_rejected,
+        mip_other,
         pool_mb = mb(pool),
         pool_budget_mb = mb(pool_budget),
         refused,
@@ -896,11 +900,11 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let classes = CLASSES.iter().map(|&(class, name)| format!("{name} {}", mb(by[class as usize]))).collect::<Vec<_>>().join(", ");
     let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
         let taken = crate::texheap::bytes().map_or(0, |[_, taken]| taken.saturating_sub(all.saturating_sub(pooled)));
-        let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
+        let [moved, moved_bytes, dropped, mip_no_fit, mip_rejected, mip_other] = crate::mips::compacted();
         format!(
             "; the streamed textures' heaps: {blocks} blocks ({} MB pooled, {} MB of them taken), {} MB in heaps of one \
              texture; compacted since the start: {moved} textures moved ({} MB), {dropped} kept ones dropped from \
-             sparse heaps, {no_room} moves with no room",
+             sparse heaps, refusals: {mip_no_fit} no fit, {mip_rejected} no density gain, {mip_other} other",
             mb(pooled),
             mb(taken),
             mb(all.saturating_sub(pooled)),

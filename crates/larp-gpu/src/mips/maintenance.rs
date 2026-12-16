@@ -153,13 +153,9 @@ fn prepare(caller: Caller) {
             return Ok(Attempt::Skip);
         };
         let Some((texture, bytes)) = crate::texheap::relocate(host, old) else {
-            COMPACTED[3].fetch_add(1, Relaxed);
             // SAFETY: synchronous result of this thread's relocation.
-            return Err(match unsafe { larp_d3d12ma_last_refusal() } {
-                1 => Refusal::NoFit,
-                2 => Refusal::Rejected,
-                _ => Refusal::Driver,
-            });
+            let code = unsafe { larp_d3d12ma_last_refusal() };
+            return Err(Refusal::record(code, &RELOCATION_REFUSALS));
         };
         Ok(Attempt::Placed(source.moved(texture, bytes), count, bytes))
     });
@@ -310,6 +306,18 @@ enum Refusal {
 }
 
 impl Refusal {
+    fn record(code: u32, counters: &[AtomicU64; 3]) -> Self {
+        // Match the Refusal values in d3d12ma/shim.cpp. Other includes
+        // unsupported inputs and creation failures, not just driver errors.
+        let (index, reason) = match code {
+            1 => (0, Self::NoFit),
+            2 => (1, Self::Rejected),
+            _ => (2, Self::Driver),
+        };
+        counters[index].fetch_add(1, Relaxed);
+        reason
+    }
+
     fn retry_after(self) -> u64 {
         match self {
             Self::NoFit => 16,
@@ -602,6 +610,15 @@ fn publish(
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
+
+    #[test]
+    fn refusal_counters_keep_the_original_retry_policy() {
+        let counts = [const { AtomicU64::new(0) }; 3];
+        for (code, delay) in [(1, 16), (2, 8), (2, 8), (0, 0), (0, 0), (99, 0)] {
+            assert_eq!(Refusal::record(code, &counts).retry_after(), delay);
+        }
+        assert_eq!(counts.map(AtomicU64::into_inner), [1, 2, 3]);
+    }
 
     fn snapshot(ids: &[u64]) -> SparseHeaps {
         SparseHeaps {
