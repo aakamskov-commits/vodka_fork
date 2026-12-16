@@ -53,5 +53,7 @@ jobs:
           path: |
             dist/vodka-win64.zip
             dist/SHA256SUMS.txt
+            scripts/optimized/analyze-log.py
+            scripts/optimized/README.md
           if-no-files-found: error
           retention-days: 7
