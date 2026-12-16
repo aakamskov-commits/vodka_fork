@@ -144,6 +144,8 @@ struct State {
     /// By address.
     members: BTreeMap<usize, Member>,
     layouts: Vec<Layout>,
+    /// Highest placement processed here, even if its layout failed.
+    current_placement: u64,
     /// Reservations (with their placement) no heap could be made for: not
     /// tried again.
     refused: Vec<(usize, usize, u64)>,
@@ -170,10 +172,14 @@ struct ResetViews {
 impl ResetViews {
     fn add(&mut self, layout: &mut Layout, placement: u64, frame: u64) {
         if layout.placement < placement && !layout.released.is_empty() {
-            self.keys.extend(layout.released.drain(..));
-            // Rapid successive resets share a pass after the last one's grace period.
-            self.after = self.after.max(frame.saturating_add(3));
+            self.defer(layout.released.drain(..), frame);
         }
+    }
+
+    fn defer(&mut self, keys: impl IntoIterator<Item = u64>, frame: u64) {
+        self.keys.extend(keys);
+        // Each late release needs its own recording grace, even after an earlier drain.
+        self.after = self.after.max(frame.saturating_add(3));
     }
 
     fn take(&mut self, frame: u64, (started, finished): (u64, u64)) -> Option<HashSet<u64>> {
@@ -235,28 +241,57 @@ pub(crate) fn member(object: usize, address: usize, end: usize, desc: D3D12_RESO
     state().get_or_insert_with(State::default).members.insert(address, Member { object, placement, end, desc, casts });
 }
 
-/// `object` at `address` ended.
-pub(crate) fn gone(object: usize, address: usize) {
-    let mut g = state();
-    let Some(s) = g.as_mut() else { return };
-    let Some(member) = s.members.get(&address).filter(|m| m.object == object) else { return };
-    let placement = member.placement;
-    s.members.remove(&address);
-    let matches = |l: &Layout| l.placement == placement && l.places.contains_key(&address);
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !s.layouts.iter().any(matches) || !*ON.get_or_init(|| crate::enabled_by_default("LARP_ALIAS_LET_GO")) {
-        return;
+/// No object or heap references cross the descriptor invalidation.
+pub(crate) struct ReleasedViews {
+    placement: u64,
+    address: usize,
+    keys: Vec<u64>,
+}
+
+impl State {
+    fn tracks(&self, placement: u64, address: usize) -> bool {
+        placement < self.current_placement
+            || self.layouts.iter().any(|l| l.placement == placement && l.places.contains_key(&address))
     }
-    // Resource::drop calls us just before descriptor::forget invalidates
-    // the object's views. Never take the view table lock under STATE.
+
+    fn queue_released(&mut self, released: ReleasedViews, frame: u64) {
+        let ReleasedViews { placement, address, keys } = released;
+        // The layout can disappear either before Resource::drop or while
+        // invalidating views outside STATE. Never attach old keys to a new layout.
+        if placement < self.current_placement {
+            self.reset.defer(keys, frame);
+        } else if let Some(layout) = self.layouts.iter_mut()
+            .find(|l| l.placement == placement && l.places.contains_key(&address))
+        {
+            layout.released.extend(keys);
+        }
+    }
+}
+
+impl ReleasedViews {
+    /// Publish only once descriptor::forget has invalidated the generations.
+    pub(crate) fn schedule(self) {
+        if let Some(s) = state().as_mut() {
+            s.queue_released(self, crate::frame::current());
+            RESET_AFTER.store(s.reset.after, Release);
+        }
+    }
+}
+
+/// `object` at `address` ended. Snapshot its primary views before invalidation.
+pub(crate) fn gone(object: usize, address: usize) -> Option<ReleasedViews> {
+    let mut g = state();
+    let s = g.as_mut()?;
+    let placement = s.members.get(&address).filter(|m| m.object == object)?.placement;
+    s.members.remove(&address);
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !s.tracks(placement, address) || !*ON.get_or_init(|| crate::enabled_by_default("LARP_ALIAS_LET_GO")) {
+        return None;
+    }
+    // Never take the view table lock under STATE.
     drop(g);
     let keys = crate::descriptor::pool_view_keys(object);
-    if !keys.is_empty()
-        && let Some(s) = state().as_mut()
-        && let Some(layout) = s.layouts.iter_mut().find(|l| matches(l))
-    {
-        layout.released.extend(keys);
-    }
+    (!keys.is_empty()).then_some(ReleasedViews { placement, address, keys })
 }
 
 /// Where the host copy of the texture at `address`, of host description
@@ -331,9 +366,10 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
     if !crate::cardmem::share_pool() {
         return None;
     }
-    let placement = crate::regions::pool_placements();
     let mut g = state();
     let s = g.as_mut()?;
+    let placement = crate::regions::pool_placements();
+    s.current_placement = s.current_placement.max(placement);
     if !s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
         // The layouts of placements before this one go, and of reservations
         // the title freed: their heaps stay with what is still placed in
@@ -1410,6 +1446,40 @@ mod reset_tests {
             places: HashMap::new(),
             released: vec![key],
         }
+    }
+
+    #[test]
+    fn late_release_after_drain_preserves_generation_and_restarts_grace() {
+        let mut s = State { current_placement: 2, ..State::default() };
+        s.reset.add(&mut layout(1, 42), 2, 10);
+        assert!(s.reset.take(13, (50, 50)).is_some());
+        assert!(s.tracks(1, PAGE));
+        assert!(!s.tracks(2, PAGE));
+        let key = (7u64 << 32) | 42;
+        s.queue_released(ReleasedViews { placement: 1, address: PAGE, keys: vec![key] }, 15);
+        assert!(s.reset.take(17, (51, 51)).is_none());
+        assert!(s.reset.take(18, (52, 51)).is_none());
+        assert_eq!(s.reset.take(19, (52, 52)), Some(HashSet::from([key])));
+    }
+
+    #[test]
+    fn placement_change_during_invalidation_keeps_reused_address_separate() {
+        let mut s = State { current_placement: 1, ..State::default() };
+        let mut active = layout(1, 1);
+        active.places.insert(0, Place { heap: 0, offset: 0, desc: Default::default(), tiles: None });
+        s.layouts.push(active);
+        assert!(s.tracks(1, 0));
+        let release = |key| ReleasedViews { placement: 1, address: 0, keys: vec![key] };
+        s.queue_released(release(2), 8);
+        assert!(s.reset.keys.is_empty());
+        let late = release(3);
+        s.current_placement = 2;
+        s.reset.add(&mut s.layouts[0], 2, 10);
+        s.layouts[0].placement = 2;
+        s.queue_released(late, 12);
+        assert!(s.layouts[0].released.is_empty());
+        assert!(s.reset.take(14, (60, 60)).is_none());
+        assert_eq!(s.reset.take(15, (60, 60)), Some(HashSet::from([1, 2, 3])));
     }
 
     #[test]

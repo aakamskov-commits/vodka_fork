@@ -11580,7 +11580,7 @@ impl Host {
             self.settle(&mut submitted, WHY_SYNC);
             if let Some(keys) = crate::poolheap::reset_views() {
                 let slots = crate::descriptor::unmake_reset_views(&keys);
-                tracing::debug!(slots, "alias pool: cleared stale object views after a frame reset");
+                tracing::info!(keys = keys.len(), slots, "alias pool: cleared stale object views after a frame reset");
             }
         }
         let behind = late && flying();

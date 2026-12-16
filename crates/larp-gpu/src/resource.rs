@@ -2664,12 +2664,18 @@ impl Drop for Resource {
                 crate::host::retire(twin);
             }
         }
-        if let Backing::Address(at) = self.backing {
-            crate::poolheap::gone(std::ptr::from_ref::<Resource>(self) as usize, at as usize);
+        let object = std::ptr::from_ref::<Resource>(self) as usize;
+        let released = if let Backing::Address(at) = self.backing {
+            crate::poolheap::gone(object, at as usize)
+        } else {
+            None
+        };
+        crate::texture::forget(object);
+        crate::descriptor::forget(object);
+        if let Some(views) = released {
+            views.schedule();
         }
-        crate::texture::forget(std::ptr::from_ref::<Resource>(self) as usize);
-        crate::descriptor::forget(std::ptr::from_ref::<Resource>(self) as usize);
-        crate::copyback::buffers::forget(std::ptr::from_ref::<Resource>(self) as usize);
+        crate::copyback::buffers::forget(object);
         if self.desc.dimension == BUFFER {
             crate::shadow::unregister(
                 std::ptr::from_ref::<Resource>(self) as usize,
