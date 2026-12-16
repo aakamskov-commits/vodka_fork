@@ -60,3 +60,12 @@ before the DLSS round trip or disabling the compaction worker. Run
 ownedslab::tests, allocators::tests and hostmem::tests on Windows. The
 synthetic sparse-survivor case exercises placement accounting only. Check
 the actual driver cost of extra small heaps in the hardware comparison.
+
+## Dedicated geometry heaps
+
+heaps::tests covers per-kind locks, routing, actual fallback, empty-heap
+quotas, off-lock release and nonblocking telemetry. pipeline::manifest::tests
+covers the runtime switch. Hardware comparison instructions are under
+Geometry comparison in scripts/optimized/README.md. Watch for additional
+driver heap creation stalls, sparse mapping failures, missing geometry
+and new hitches. Do not equate aggregate spare space with reclaimable VRAM.

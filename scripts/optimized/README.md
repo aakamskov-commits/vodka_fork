@@ -142,3 +142,29 @@ The COM heap may live longer than the placement accounting. Do not add
 these fields to Copies. Also compare allocators_alive, allocators_retired,
 unattributed_card_mb and free_in_layer_heaps_mb. The signed difference
 already deducts free layer heap space. Use the same reserve in both trials.
+
+## Geometry comparison after 6eb0280
+
+Use a warm session with the same profile, fixed DLSS, Worker and no
+additional reserve to match the long 6eb0280 run. Keep the 6eb0280 folder.
+Repeat the same city drive through the heaviest section and wait in the
+same spot for two minutes afterwards. Record times. The new build defaults
+to geometry_split=1. For a control run close both processes and launch
+the same build from its portable directory in PowerShell.
+
+    $env:LARP_GEOMETRY_TILE_HEAPS = '0'
+    Start-Process .\vodka-launcher.exe
+
+Close the shell afterwards. Normal launches from outside this shell use
+the default again. Check geometry_split=0 on the control. Compare both
+routes at similar Geometry and Streamed load. Look at peak and paired
+headroom, time at level 4, at_budget_samples / budget_samples, long
+GPU waits per minute and memory after leaving the city.
+
+geometry_heap_mib includes geometry_free_mib. Those values describe
+dedicated heaps still in the pool. card_buffer_free_mib covers general
+card buffer heaps. streamed_free_mib is unused texture heap space.
+These values overlap existing totals. Missing fields can mean a busy
+lock or an older log. geometry_releases counts dedicated heap releases
+and geometry_fallbacks counts successful fallback placements since launch.
+Neither counter measures net VRAM returned to Windows.

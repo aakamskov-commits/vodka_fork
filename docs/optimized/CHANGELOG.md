@@ -19,3 +19,5 @@
 - 8a17ba1 — split small local copy heaps by size and producer (#2008).
 - 51f30d6 / e79f5de — log signed DXGI residual (#3308), local slab retention
   and command allocator counts without changing retirement policy.
+- e4c846c — isolate streamed geometry in 4 MiB heaps with a runtime opt-out (#2457).
+- 67f0b52 — report general buffer and geometry heap slack plus fallback counts.

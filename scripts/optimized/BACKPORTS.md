@@ -101,3 +101,17 @@ evidence of a VRAM fix on the target GPU.
   GPU accounting only. Excludes unrelated launcher and fixture changes.
   The signed residual includes unsynchronized sampling and potentially
   driver memory. Do not assign the residual to any specific feature.
+
+## Streamed geometry
+
+- [#2457](https://github.com/skuza-oss/vodka/pull/2457) by Arkenoz,
+  890d3976ff39ba1bcd731094696688c1a5dc7aee, GPL-3.0-or-later. Based on
+  the geometry portion of [#971](https://github.com/skuza-oss/vodka/pull/971)
+  by weedeater-png. This revision supports the independent heap locks in
+  0f331e0. The author reports 70 MiB less free space inside heaps at peak
+  in an 8 GB RTX 3060 driving test. Different routes and cards can vary.
+  Preserve our near-budget trim threshold. The only new heap kind serves
+  sparse geometry tiles. Keep GPU unmap and retirement unchanged. Fall back
+  to general card heaps on failure and return to the kind actually used.
+  The runtime switch has a manifest regression check. No change to shader
+  translation, texture quality, RT heaps or the budget reserve.

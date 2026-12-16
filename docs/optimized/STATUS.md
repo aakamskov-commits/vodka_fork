@@ -52,3 +52,17 @@ pool readings were rounded down in old logs. Use unattributed_card_mb
 on new builds. Start with the steady route in scripts/optimized/README.md.
 The Windows build of c6f6ef6 passed before the retention changes. Verify
 the run for the new head before distributing any new test package.
+
+## First long 6eb0280 session
+
+[Windows run](https://github.com/aakamskov-commits/vodka_fork/actions/runs/49884850856)
+passed. During 196 minutes on the 12 GB RTX 5070 with copy bins, Worker
+and no reserve override, 929 of 442800 observations met or exceeded the
+budget. The worst paired deficit was 546 MiB. Across 492 summaries
+Copies peaked at 961 MiB and AliasPool stayed at 876 MiB. Two adjacent
+summaries near the main burst show Geometry rising from 1132 to 1680 MiB
+and Streamed from 1349 to 1908 MiB. Free space inside layer heaps later
+reached 1281 MiB. This includes partial heaps. The residual outside the
+layer rose too. No individual leak is proven. The run ended with a device
+hang after usage recovered. Its cause is unknown. The owner prioritizes
+VRAM optimization. Follow the geometry comparison in scripts/optimized/README.md.
