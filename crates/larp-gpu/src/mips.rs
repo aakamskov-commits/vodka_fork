@@ -2826,9 +2826,9 @@ const SPARSE_MILLI: u64 = 500;
 /// Relocations refused in a look before it ends (no room in fuller heaps).
 const COMPACT_MOST_REFUSED: u32 = 4;
 
-/// Since the start: textures moved and their bytes, kept ones dropped from
-/// sparse heaps, moves refused.
-static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Textures moved, bytes published and kept textures dropped from sparse heaps.
+static COMPACTED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static RELOCATION_REFUSALS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CompactionMode {
@@ -2957,15 +2957,17 @@ fn compaction_pressure(figures: Option<(crate::cardmem::Figures, u64)>, always: 
 
 /// The compaction since the start (the budget's line, `crate::cardmem`):
 /// textures moved, their bytes, kept textures dropped from sparse heaps,
-/// moves refused for room.
-pub(crate) fn compacted() -> [u64; 4] {
-    std::array::from_fn(|i| COMPACTED[i].load(Relaxed))
+/// then refusals by reason (no fit, no density gain, other).
+pub(crate) fn compacted() -> [u64; 6] {
+    let [moved, bytes, dropped] = COMPACTED.each_ref().map(|n| n.load(Relaxed));
+    let [no_fit, rejected, other] = RELOCATION_REFUSALS.each_ref().map(|n| n.load(Relaxed));
+    [moved, bytes, dropped, no_fit, rejected, other]
 }
 
 /// Cumulative allocation bytes published and relocation refusals. The worker
 /// can report a refusal independently of publication on the submission thread.
 pub(crate) fn relocation_totals() -> [u64; 2] {
-    [COMPACTED[1].load(Relaxed), COMPACTED[3].load(Relaxed)]
+    [COMPACTED[1].load(Relaxed), RELOCATION_REFUSALS.iter().map(|n| n.load(Relaxed)).sum()]
 }
 
 /// Diagnostics builds with `LARP_KEPT_CHECK=1` (read once): a change
