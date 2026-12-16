@@ -123,7 +123,7 @@ impl Figures {
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        target_with_reserve(self.budget, requested_reserve())
     }
 
     /// Respect a lower launch budget. A zero DXGI budget gives no usable limit.
@@ -159,6 +159,30 @@ impl Figures {
 /// room.)
 /// (LarpCity PR #5691.)
 const MARGIN_LEAST: u64 = 160 << 20;
+
+/// Optional fork-only experiment. Preserve the upstream policy unless the
+/// player explicitly requests a larger safety margin. Read once per process.
+fn requested_reserve() -> u64 {
+    static RESERVE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RESERVE.get_or_init(|| {
+        let value = std::env::var("VODKA_OPT_VRAM_RESERVE_MIB").ok();
+        parse_reserve(value.as_deref())
+    })
+}
+
+fn parse_reserve(value: Option<&str>) -> u64 {
+    match value.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(0) | None => 0,
+        Some(mib) => mib.clamp(256, 2048) << 20,
+    }
+}
+
+/// Keep the upstream margin as a floor. Limit the optional reserve to an
+/// eighth of the budget so a small card is not starved by a large request.
+fn target_with_reserve(budget: u64, reserve: u64) -> u64 {
+    let baseline = (budget / 32).max(MARGIN_LEAST);
+    budget.saturating_sub(baseline.max(reserve.min(budget / 8)))
+}
 /// The bounds of [`Figures::reserve`].
 const RESERVE_LEAST: u64 = 256 << 20;
 const RESERVE_MOST: u64 = 1 << 30;
@@ -588,6 +612,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         window_peak_card_mib = mb(interval.peak_used),
         window_min_budget_mib = interval.min_budget.map(mb),
         system_budget_mib = mb(f.system),
+        reserve_request_mib = mb(requested_reserve()),
+        effective_margin_mib = mb(f.budget.saturating_sub(f.target())),
         frame = crate::frame::current(),
         band_calls = BAND_CALLS.load(Relaxed),
         texture_detail_drop = texture_drop(),
@@ -876,6 +902,21 @@ mod tests {
         assert_eq!(shortage(7, 2, GIB, sample.map(|f| f.target())), 7);
         let valid = Figures { budget: 3 * GIB, system: 3 * GIB, ..invalid };
         assert!(pressure_figures(Some(valid)).is_some_and(|f| f.used > f.target()));
+    }
+
+    #[test]
+    fn optional_reserve_is_bounded_and_preserves_upstream_default() {
+        let budget = 10450 << 20;
+        assert_eq!(target_with_reserve(budget, 0), budget - budget / 32);
+        assert_eq!(target_with_reserve(budget, 768 << 20), budget - (768 << 20));
+        assert_eq!(target_with_reserve(4 * GIB, 2048 << 20), 4 * GIB - (512 << 20));
+        assert_eq!(target_with_reserve(0, u64::MAX), 0);
+        assert_eq!(parse_reserve(None), 0);
+        assert_eq!(parse_reserve(Some("0")), 0);
+        assert_eq!(parse_reserve(Some("invalid")), 0);
+        assert_eq!(parse_reserve(Some(" 768 ")), 768 << 20);
+        assert_eq!(parse_reserve(Some("1")), 256 << 20);
+        assert_eq!(parse_reserve(Some("999999")), 2048 << 20);
     }
 
     #[test]
