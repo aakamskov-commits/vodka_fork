@@ -18303,7 +18303,7 @@ impl Meter {
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
         let thresh = hitch_threshold_us();
-        let [copies, back, [mip_relocated, mip_no_room]] = if thresh != 0 {
+        let [copies, back, [mip_relocated, mip_refused]] = if thresh != 0 {
             [
                 self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
                 self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed))),
@@ -18340,7 +18340,7 @@ impl Meter {
                     copies_mb = format_args!("{:.2}", copies[1] as f64 / 1e6),
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
-                    mip_no_room,
+                    mip_refused,
                     mip_relocated_mib = format_args!("{:.2}", mip_relocated as f64 / (1 << 20) as f64),
                     draws = frame_draws,
                     making = crate::pipeline::making(),
