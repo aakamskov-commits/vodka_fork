@@ -44,3 +44,11 @@ The alias change covers exact releases of tracked members only. It cannot
 reclaim live references or infer ownership from a reused address. A late
 batch may require another queue drain. Test both scenarios before drawing
 conclusions about long sessions.
+
+At fixed resolution Copies reached 1366 MiB and finished at 1066 MiB.
+Estimated DXGI usage outside accounted pools and their heap slack rose
+from roughly 1680 to 2150 MiB. Individual
+pool readings were rounded down in old logs. Use unattributed_card_mb
+on new builds. Start with the steady route in scripts/optimized/README.md.
+The Windows build of c6f6ef6 passed before the retention changes. Verify
+the run for the new head before distributing any new test package.

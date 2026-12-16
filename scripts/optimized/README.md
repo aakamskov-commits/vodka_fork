@@ -126,3 +126,19 @@ the last five reports to the preceding five. Missing observations yield
 null. Use the timeline for earlier peaks and steps. Memory retained after
 each return is a lead to investigate. Different scenes, warming caches
 and driver residency can also change the totals.
+
+## First test for growth during gameplay
+
+Keep the previous 768 MiB reserve, fixed DLSS, FG, RR and Worker mode.
+Start from the same save and repeat a route for 40 minutes, returning to
+the same view at intervals. Do not switch resolution. The integration
+defaults to copy_bins=1. For a second run with only that change reverted,
+close both processes, set $env:ASTRA_COPY_BINS = '0' and restart the
+launcher from that PowerShell window. Check copy_bins=0 in the new log.
+
+Compare Copies with copy_slab_live_mib and copy_slab_retained_mib at
+matched returns. Capacity minus live ranges estimates stranded slab space.
+The COM heap may live longer than the placement accounting. Do not add
+these fields to Copies. Also compare allocators_alive, allocators_retired,
+unattributed_card_mb and free_in_layer_heaps_mb. The signed difference
+already deducts free layer heap space. Use the same reserve in both trials.

@@ -54,3 +54,9 @@ scripts/optimized/README.md before changing compaction. Compare AliasPool,
 Textures, Copies, RayTracing, free_in_layer_heaps_mb, actual DXGI headroom
 and waits at matched checkpoints. Check for additional stalls during alias
 cleanup, stale materials, corruption and device loss.
+
+Prioritize fixed resolution. Compare default copy bins with ASTRA_COPY_BINS=0
+before the DLSS round trip or disabling the compaction worker. Run
+ownedslab::tests, allocators::tests and hostmem::tests on Windows. The
+synthetic sparse-survivor case exercises placement accounting only. Check
+the actual driver cost of extra small heaps in the hardware comparison.

@@ -81,3 +81,23 @@ submit frames, queue drain, slot generation and linger checks. No global
 placement sweep, TLAS invalidation or changes to live placed textures.
 Review feedback on the broader PR and reports on other versions are not
 evidence of a VRAM fix on the target GPU.
+
+## Steady resolution
+
+- [#2008](https://github.com/skuza-oss/vodka/pull/2008) by likecrank-dotcom
+  (8b42ef883ab0f635a869ce0c0a4640be6ccf48d0), via
+  [Pierrespeick's 0.7.6 port](https://github.com/Pierrespeick/vodka/commit/20d178f5abaf0607f1bed164c5948c66b66fc443)
+  and [andrewpozdnakov7-jpg's capacity fix](https://github.com/andrewpozdnakov7-jpg/vodka/commit/2c3620c1fe13513ff79b6772236021c11a84c068).
+  GPL-3.0-or-later. Separate owned and uploaded copies by aligned size.
+  Consume each range once, preserve resource heap holds and release replaced
+  heap handles after unlocking. Keep shared slabs separate. Growth charges
+  actual capacity. [RTX 4060 comparison](https://github.com/skuza-oss/vodka/pull/2008#issuecomment-7782372859)
+  reports lower Copies at fixed resolution. One pair, different profile
+  and first-run warm-up. Enabled by default in this integration test.
+  Possible costs include more driver heap calls and one open slab per bin.
+  Avoid #1441 range reuse without proving initialization and fencing.
+- [#3308](https://github.com/skuza-oss/vodka/pull/3308) by hodenbaer,
+  94641f1514b2a079bb87447b77cca7359ee2fb58, GPL-3.0-or-later.
+  GPU accounting only. Excludes unrelated launcher and fixture changes.
+  The signed residual includes unsynchronized sampling and potentially
+  driver memory. Do not assign the residual to any specific feature.

@@ -16,3 +16,6 @@
 - eb7894e — release completed small-list holds and clear idle card pins (#961).
 - beb5e2f — defer late alias views until invalidation and GPU completion (#961).
 - Pool reporting — preserve known pool sizes and exact cleanup counts in the ZIP.
+- 8a17ba1 — split small local copy heaps by size and producer (#2008).
+- 51f30d6 / e79f5de — log signed DXGI residual (#3308), local slab retention
+  and command allocator counts without changing retirement policy.
