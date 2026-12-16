@@ -230,6 +230,16 @@ fn copy_bins_enabled() -> bool {
     crate::perf_flags::env_bool(&ON, "ASTRA_COPY_BINS", "copy-buffer size bins")
 }
 
+/// Live ranges and heap capacity retained by local placement books only.
+/// A resource may still pin the COM heap after its book has gone.
+pub(crate) fn local_stats() -> [u64; 3] {
+    [
+        u64::from(enabled() && copy_bins_enabled()),
+        COUNTS.live.load(Relaxed),
+        COUNTS.kept.load(Relaxed),
+    ]
+}
+
 fn local_place(size: u64, uploaded: bool) -> Option<(ID3D12Heap, u64, Placed)> {
     if !enabled() {
         return None;

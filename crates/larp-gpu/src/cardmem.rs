@@ -632,6 +632,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .collect::<Vec<_>>()
         .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
+    let [copy_bins, live, retained] = crate::ownedslab::local_stats();
+    let [allocators_alive, allocators_retired] = crate::allocators::lifetime_counts();
     #[cfg(windows)]
     let [ram_mb, committed_mb, pc_ram_free_mb, pc_commit_free_mb] = host_memory_mb();
     #[cfg(not(windows))]
@@ -645,6 +647,11 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         free_in_layer_heaps_mb = free,
         card_mb = mb(f.used),
         unattributed_card_mb = a.unattributed_card_mb(f.used),
+        copy_bins,
+        copy_slab_live_mib = mb(live),
+        copy_slab_retained_mib = mb(retained),
+        allocators_alive,
+        allocators_retired,
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
         budget_samples = interval.samples,

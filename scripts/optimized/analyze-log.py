@@ -35,6 +35,8 @@ POOL_KEYS = tuple("pool_" + name for name in (
 ))
 EVENT_KEYS = {"hitch": HITCH_KEYS, "alias_cleanup": ("keys", "slots")}
 KEYS = POOL_KEYS + (
+    "unattributed_card_mb", "copy_bins", "copy_slab_live_mib", "copy_slab_retained_mib",
+    "allocators_alive", "allocators_retired",
     "free_in_layer_heaps_mb", "heaps_mb", "taken_mb", "kept_mb", "committed_mb",
     "card_mb", "budget_mb", "target_mb", "system_budget_mib",
     "window_peak_card_mib", "window_min_budget_mib", "min_headroom_mb",
@@ -279,9 +281,16 @@ def self_test():
         "2026-01-01T10:00:15Z hitch: frame interval exceeded gpu_wait_ms=80.0",
     ])[0]
     probe["samples"][0]["pool_Private"] = 123
+    probe["samples"][0].update(fields(
+        "unattributed_card_mb=-1 copy_bins=1 copy_slab_live_mib=100 copy_slab_retained_mib=117 "
+        "allocators_alive=8 allocators_retired=0"
+    ))
     probe["events"].append({"time": probe["start"], "kind": "alias_cleanup", "keys": 12, "slots": 7, "private_id": 25})
     safe = portable_session(probe)
     assert "pool_Private" not in str(safe)
+    assert safe["samples"][0]["unattributed_card_mb"] == -1
+    assert safe["samples"][0]["copy_slab_retained_mib"] == 117
+    assert safe["samples"][0]["allocators_retired"] == 0
     assert safe["events"][-1]["slots"] == 7
     assert safe["events"][-1]["keys"] == 12
     assert metrics(safe)["pools"]["Textures"]["peak_mib"] == 3000
