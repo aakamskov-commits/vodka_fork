@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Offline VODKA launcher log analyzer. Python 3.10+, standard library only."""
+import argparse
+import csv
+import json
+import re
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import median
+
+STAMP = re.compile(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
+FIELD = re.compile(r"\b([A-Za-z_][A-Za-z_0-9]*)=(?:Some\()?(-?\d+)(?![\d.])(?:\))?(?=\s|$)")
+POOL = re.compile(r"\bpools=(.*?)(?=\s+[a-z_]+=(?:Some\(|None|\d|[-]))")
+EVENTS = {
+    "streamline_over_budget": "more than allowed by the VRAM budget",
+    "rr_fallback_warning": "not bound in the last",
+    "fg_no_inputs": 'reason="no_inputs"',
+    "hitch": "hitch: frame interval exceeded",
+    "null_descriptor": "left null",
+    "indirect_drop": "indirect execution: dropped",
+    "alias_policy": "alias pool: sharing policy selected",
+    "alias_layout": "laid out on the host",
+    "pressure_change": "streaming pressure: far streamed textures thinned",
+}
+KEYS = (
+    "card_mb", "budget_mb", "target_mb", "system_budget_mib",
+    "window_peak_card_mib", "window_min_budget_mib", "min_headroom_mb",
+    "budget_samples", "over_target_samples", "at_budget_samples",
+    "level", "pool_mb", "pool_budget_mb", "dropped", "no_room",
+    "window_refused", "ram_mb", "pc_ram_free_mb", "pc_commit_free_mb",
+    "reserve_request_mib", "effective_margin_mib", "frame", "band_calls",
+    "texture_detail_drop", "pipelines",
+)
+
+
+def stamp(line):
+    m = STAMP.search(line)
+    return datetime.fromisoformat(m.group().replace("Z", "+00:00")).astimezone(timezone.utc) if m else None
+
+
+def fields(line):
+    result = {k: int(v) for k, v in FIELD.findall(line)}
+    m = POOL.search(line)
+    if m:
+        for name, count in re.findall(r"([A-Za-z][A-Za-z0-9]*)\s+(\d+)", m.group(1)):
+            result["pool_" + name] = int(count)
+    return result
+
+
+def sessions(lines):
+    current = {"samples": [], "events": [], "start": None, "end": None}
+    output = []
+    for line in lines:
+        if line.startswith("[launcher] Play ") and not line.startswith("[launcher] Play finished"):
+            if current["samples"]:
+                output.append(current)
+            current = {"samples": [], "events": [], "start": None, "end": None}
+        t = stamp(line)
+        if t is None:
+            continue
+        if current["start"] is None:
+            current["start"] = t
+        current["end"] = t
+        if "card memory summary" in line:
+            f = fields(line)
+            if "card_mb" in f and "budget_mb" in f:
+                current["samples"].append({"time": t, **f})
+        for kind, token in EVENTS.items():
+            if token in line:
+                event = {"time": t, "kind": kind, **fields(line)}
+                if kind == "alias_policy":
+                    for k in ("enabled", "source"):
+                        m = re.search(r"\b" + k + r'="?([A-Za-z_]+)"?', line)
+                        if m:
+                            event[k] = m.group(1)
+                current["events"].append(event)
+    if current["samples"]:
+        output.append(current)
+    return output
+
+
+def metrics(session):
+    samples = session["samples"]
+    levels = Counter(s["level"] for s in samples if "level" in s)
+    observed = [s for s in samples if s.get("budget_samples", 0) > 0]
+    count = sum(s["budget_samples"] for s in observed)
+    over = sum(s.get("at_budget_samples", 0) for s in observed)
+    return {
+        "start_utc": session["start"],
+        "end_utc": session["end"],
+        "memory_summaries": len(samples),
+        "median_used_mib": median(s["card_mb"] for s in samples),
+        "peak_reported_mib": max(max(s["card_mb"], s.get("window_peak_card_mib", 0)) for s in samples),
+        "min_paired_headroom_mib": min(s.get("min_headroom_mb", s["budget_mb"] - s["card_mb"]) for s in samples),
+        "pressure_summary_counts": dict(sorted(levels.items())),
+        "budget_window_observations": count,
+        "at_budget_window_observations": over,
+        "event_counts": dict(Counter(e["kind"] for e in session["events"])),
+        "alias_policy": [{k: v for k, v in e.items() if k != "kind"} for e in session["events"] if e["kind"] == "alias_policy"],
+        "last_sample": samples[-1],
+    }
+
+
+def around(session, when, seconds):
+    return {
+        "marker_utc": when,
+        "radius_seconds": seconds,
+        "nearest_summary": min(session["samples"], key=lambda s: abs(s["time"] - when)),
+        "summaries": [s for s in session["samples"] if abs((s["time"] - when).total_seconds()) <= seconds],
+        "events": [e for e in session["events"] if abs((e["time"] - when).total_seconds()) <= seconds],
+    }
+
+
+def self_test():
+    sample = [
+        "[launcher] Play test",
+        "[stderr] 2026-01-01T10:00:00Z INFO alias pool: sharing policy selected enabled=true source=\"environment\" threshold_mib=10240",
+        "[stderr] 2026-01-01T10:00:10Z INFO card memory summary pools=Textures 3000, Copies 1000 card_mb=9000 budget_mb=10000 level=0 budget_samples=900 at_budget_samples=0 min_headroom_mb=Some(500)",
+        "[launcher] Play finished",
+        "[launcher] Play test",
+        "[stderr] 2026-01-01T11:00:00Z WARN hitch: frame interval exceeded",
+        "[stderr] 2026-01-01T11:00:15Z INFO card memory summary card_mb=10200 budget_mb=10000 level=4 budget_samples=900 at_budget_samples=20 min_headroom_mb=-300 window_peak_card_mib=10300",
+    ]
+    runs = sessions(sample)
+    assert len(runs) == 2
+    assert runs[0]["samples"][0]["pool_Textures"] == 3000
+    assert metrics(runs[0])["alias_policy"][0]["enabled"] == "true"
+    assert metrics(runs[0])["min_paired_headroom_mib"] == 500
+    assert metrics(runs[1])["peak_reported_mib"] == 10300
+    assert metrics(runs[1])["event_counts"]["hitch"] == 1
+    assert len(around(runs[1], stamp(sample[-1]), 20)["events"]) == 1
+    print("Self-test passed")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("log", nargs="?", type=Path)
+    p.add_argument("--all", action="store_true", help="Summarize every session with memory telemetry")
+    p.add_argument("--at", help="Flicker timestamp, ISO 8601 with explicit offset or Z")
+    p.add_argument("--radius", type=int, default=60, help="Event window in seconds")
+    p.add_argument("--csv", type=Path, help="Save summary samples from selected sessions")
+    p.add_argument("--self-test", action="store_true")
+    args = p.parse_args()
+    if args.self_test:
+        self_test()
+        return
+    if not args.log:
+        p.error("log is required unless --self-test is used")
+    if args.radius < 0:
+        p.error("--radius cannot be negative")
+    with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
+        runs = sessions(stream)
+    if not runs:
+        p.error("No card memory summaries found")
+    selected = runs if args.all else runs[-1:]
+    if args.at:
+        try:
+            when = datetime.fromisoformat(args.at.replace("Z", "+00:00"))
+            if when.utcoffset() is None:
+                raise ValueError()
+        except ValueError:
+            p.error("--at needs an ISO 8601 timestamp with timezone, e.g. 2026-01-01T21:30:00+03:00")
+        when = when.astimezone(timezone.utc)
+        matched = [s for s in runs if s["start"] <= when <= s["end"]]
+        if not matched:
+            p.error("Marker is outside the recorded sessions")
+        selected = matched
+    output = [metrics(s) for s in selected]
+    if args.at:
+        for report, session in zip(output, selected):
+            report["near_marker"] = around(session, when, args.radius)
+    if args.csv:
+        rows = [{"session": i, **row} for i, session in enumerate(selected, 1) for row in session["samples"]]
+        columns = ["session", "time", *KEYS]
+        extras = sorted(set().union(*(row.keys() for row in rows)) - set(columns))
+        with args.csv.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=columns + extras)
+            writer.writeheader()
+            writer.writerows(rows)
+    print(json.dumps(output if args.all else output[-1], default=str, indent=2))
+
+
+if __name__ == "__main__":
+    main()
