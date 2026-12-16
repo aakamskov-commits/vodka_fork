@@ -8,7 +8,9 @@
 //! 2,320 (640 ms). Placing a buffer in a heap made already takes
 //! microseconds.
 //!
-//! A copy is placed at the next free offset of the heap made last, and a
+//! Local copies use separate heaps by producer and size (VODKA #2008).
+//! ASTRA_COPY_BINS=0 restores one local slab. Shared buffers keep their
+//! own slab. In each class a copy uses the next free offset and a
 //! range is never placed twice: a heap is zeroed when it is made, so a copy
 //! starts with zeroed bytes, as a committed buffer did. When a copy does not
 //! fit, a new heap is made and the last one is let go here: each placed copy
@@ -34,7 +36,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_TYPE_DEFAULT, ID3D12Heap,
 };
 
-/// The bytes of a heap.
+/// The bytes of a shared or legacy heap.
 const HEAP: u64 = 16 << 20;
 /// The largest copy placed: one heap holds 16 of them at least.
 const LARGEST: u64 = 1 << 20;
@@ -59,12 +61,13 @@ static COUNTS: Counts = Counts {
 /// A heap's share of `Counts::kept`, given back when the last copy in it
 /// and the heap's turn as the one placed in are over.
 struct Book {
+    capacity: u64,
     counts: &'static Counts,
 }
 
 impl Drop for Book {
     fn drop(&mut self) {
-        self.counts.kept.fetch_sub(HEAP, Relaxed);
+        self.counts.kept.fetch_sub(self.capacity, Relaxed);
     }
 }
 
@@ -92,8 +95,8 @@ fn fit(next: u64, size: u64) -> Option<(u64, u64)> {
 
 /// Whether one more heap may be made for a copy of `size` bytes, with
 /// `live` bytes of copies alive and `kept` bytes of heaps kept.
-fn may_grow(live: u64, kept: u64, size: u64) -> bool {
-    kept.saturating_add(HEAP)
+fn may_grow(live: u64, kept: u64, size: u64, capacity: u64) -> bool {
+    kept.saturating_add(capacity)
         <= live
             .saturating_add(size)
             .saturating_mul(2)
@@ -152,13 +155,13 @@ impl<H: Clone> Slabs<H> {
         // Release the book before checking the budget. The last placed
         // copy, if any, still keeps its share of the accounting alive.
         out.gone = self.now.take().map(|n| n.heap);
-        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes) {
+        if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, HEAP) {
             return out;
         }
         let Some((at, end)) = fit(0, bytes) else { return out };
         let Some(heap) = make() else { return out };
         counts.kept.fetch_add(HEAP, Relaxed);
-        let book = Arc::new(Book { counts });
+        let book = Arc::new(Book { counts, capacity: HEAP });
         counts.live.fetch_add(bytes, Relaxed);
         let placed = Placed {
             book: book.clone(),
@@ -192,7 +195,102 @@ fn enabled() -> bool {
 
 /// A fresh range for an owned copy, or None to commit on its own.
 pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
-    place_owned(&SLABS, size, enabled(), || make(false))
+    local_place(size, false)
+}
+
+// Owned and CPU-uploaded buffers do not share the same lifetime distribution.
+// Keep one open slab per (producer, aligned size). A slot is handed out once,
+// so zero-initialization, GPU references and aliasing rules stay unchanged.
+// The COM resource also retains its heap as before, even past Book's lifetime.
+const CLASSES: usize = (LARGEST / ALIGN) as usize;
+type Bins<H> = [Option<Now<H>>; CLASSES * 2];
+static BINS: Mutex<Bins<ID3D12Heap>> = Mutex::new([const { None }; CLASSES * 2]);
+
+fn partition(size: u64, uploaded: bool, slack: u64) -> Option<(usize, u64, u64)> {
+    if size == 0 || size > LARGEST {
+        return None;
+    }
+    let bytes = size.next_multiple_of(ALIGN);
+    let index = (bytes / ALIGN - 1) as usize + usize::from(uploaded) * CLASSES;
+    // Avoid per-object kernel calls even when the old slabs are mostly
+    // stranded. Shrink only NEW heaps. The current ones still drain normally.
+    let slots = if slack >= 128 << 20 {
+        2
+    } else if slack >= 64 << 20 {
+        4
+    } else {
+        8
+    };
+    let count = slots.min((2 << 20) / bytes);
+    Some((index, bytes, bytes * count))
+}
+
+fn copy_bins_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "ASTRA_COPY_BINS", "copy-buffer size bins")
+}
+
+fn local_place(size: u64, uploaded: bool) -> Option<(ID3D12Heap, u64, Placed)> {
+    if !enabled() {
+        return None;
+    }
+    if !copy_bins_enabled() {
+        return place_owned(&SLABS, size, true, || make(false, HEAP));
+    }
+    place_binned(&BINS, &COUNTS, size, uploaded, |capacity| make(false, capacity))
+}
+
+fn place_binned<H: Clone>(
+    bins: &Mutex<Bins<H>>,
+    counts: &'static Counts,
+    size: u64,
+    uploaded: bool,
+    make: impl FnOnce(u64) -> Option<H>,
+) -> Option<(H, u64, Placed)> {
+    let live = counts.live.load(Relaxed);
+    let kept = counts.kept.load(Relaxed);
+    let (i, bytes, capacity) = partition(size, uploaded, kept.saturating_sub(live))?;
+    let mut gone = None;
+    let result = {
+        let mut bins = bins.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = &mut bins[i];
+        if slot.is_none() {
+            if !may_grow(counts.live.load(Relaxed), counts.kept.load(Relaxed), bytes, capacity) {
+                return None;
+            }
+            let heap = make(capacity)?;
+            counts.kept.fetch_add(capacity, Relaxed);
+            *slot = Some(Now {
+                heap,
+                next: 0,
+                book: Arc::new(Book { counts, capacity }),
+            });
+        }
+        let n = slot.as_mut()?;
+        let at = n.next;
+        let end = at.checked_add(bytes)?;
+        if end > n.book.capacity {
+            return None;
+        }
+        n.next = end;
+        let result = (
+            n.heap.clone(),
+            at,
+            Placed {
+                book: n.book.clone(),
+                bytes,
+            },
+        );
+        counts.live.fetch_add(bytes, Relaxed);
+        if end == n.book.capacity {
+            gone = slot.take().map(|n| n.heap);
+        }
+        Some(result)
+    };
+    // The replaced heap may call into the driver on final release, so never
+    // drop it while the bins mutex is held.
+    drop(gone);
+    result
 }
 
 fn place_owned<H: Clone>(
@@ -218,9 +316,9 @@ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::
         return None;
     }
     let (heap, offset, placed) = if shared {
-        place_owned(&SHARED, size, true, || make(true))?
+        place_owned(&SHARED, size, true, || make(true, HEAP))?
     } else {
-        place(size)?
+        local_place(size, true)?
     };
     let buffer = crate::host::host()?.uav_buffer_from(&heap, offset, size)?;
     if !crate::poolheap::hold(&buffer, &heap) {
@@ -246,11 +344,11 @@ fn properties(shared: bool) -> D3D12_HEAP_PROPERTIES {
     }
 }
 
-fn make(shared: bool) -> Option<ID3D12Heap> {
+fn make(shared: bool, capacity: u64) -> Option<ID3D12Heap> {
     let host = crate::host::host()?;
     let counts = if shared { &SHARED_COUNTS } else { &COUNTS };
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: HEAP,
+        SizeInBytes: capacity,
         Properties: properties(shared),
         Alignment: 0,
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
@@ -270,7 +368,7 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
     tracing::debug!(
         shared,
         live_mb = counts.live.load(Relaxed) >> 20,
-        kept_mb = (counts.kept.load(Relaxed) + HEAP) >> 20,
+        kept_mb = (counts.kept.load(Relaxed) + capacity) >> 20,
         "host copies: a heap made for buffer copies"
     );
     Some(heap)
@@ -279,6 +377,102 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_bin_can_grow_when_there_is_no_room_for_a_full_heap() {
+        let (_, bytes, capacity) = partition(LARGEST, false, 52 << 20).unwrap();
+        assert!(may_grow(0, 52 << 20, bytes, capacity));
+        assert!(!may_grow(0, 52 << 20, bytes, HEAP));
+
+        let limit = SLACK + 2 * bytes;
+        assert!(may_grow(0, limit - capacity, bytes, capacity));
+        assert!(!may_grow(0, limit - capacity + 1, bytes, capacity));
+    }
+
+    #[test]
+    fn bins_keep_producers_separate_and_release_full_heaps_with_the_last_copy() {
+        let c = counts();
+        let bins = Mutex::new([const { None }; CLASSES * 2]);
+        let place = |uploaded, heap| place_binned(&bins, c, LARGEST, uploaded, |_| heap);
+        assert!(place(false, None).is_none());
+        assert_eq!(c.kept.load(Relaxed), 0);
+        let a = place(false, Some(1)).unwrap();
+        let b = place(true, Some(2)).unwrap();
+        let second = place(false, None).unwrap();
+        assert_eq!((a.0, b.0, second.0, second.1), (1, 2, 1, LARGEST));
+        assert_eq!(c.kept.load(Relaxed), 4 * LARGEST);
+        drop(a);
+        assert_eq!(c.kept.load(Relaxed), 4 * LARGEST);
+        drop(second);
+        assert_eq!(c.kept.load(Relaxed), 2 * LARGEST);
+        assert!(place(false, None).is_none());
+        drop(b);
+        assert_eq!(c.live.load(Relaxed), 0);
+        drop(bins);
+        assert_eq!(c.kept.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn bins_do_not_reuse_ranges_or_drop_heap_handles_under_lock() {
+        #[derive(Clone)]
+        struct Probe(std::sync::Weak<Mutex<Bins<Probe>>>, u64);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                assert!(self.0.upgrade().unwrap().try_lock().is_ok());
+            }
+        }
+        let c = counts();
+        let bins = Arc::new(Mutex::new([const { None }; CLASSES * 2]));
+        for n in 0..8000 {
+            let (heap, offset, _placed) = place_binned(&bins, c, 1, false, |capacity| {
+                assert_eq!(capacity, 8 * ALIGN);
+                Some(Probe(Arc::downgrade(&bins), n))
+            }).unwrap();
+            assert_eq!(heap.1, n / 8 * 8);
+            assert_eq!(offset, n % 8 * ALIGN);
+        }
+        assert_eq!(c.kept.load(Relaxed), 0);
+        assert_eq!(c.live.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn one_survivor_per_legacy_heap_pins_only_its_small_bin() {
+        let legacy = counts();
+        let small = counts();
+        let mut slabs = Slabs { counts: legacy, now: None };
+        let bins = Mutex::new([const { None }; CLASSES * 2]);
+        let mut held = Vec::new();
+        for n in 0..4 * HEAP / ALIGN {
+            let a = slabs.place(ALIGN, || Some(())).unwrap();
+            let b = place_binned(&bins, small, ALIGN, true, |_| Some(())).unwrap();
+            if n % (HEAP / ALIGN) == 0 {
+                held.push((a, b));
+            }
+        }
+        assert_eq!(legacy.live.load(Relaxed), small.live.load(Relaxed));
+        assert_eq!(legacy.kept.load(Relaxed), 4 * HEAP);
+        assert_eq!(small.kept.load(Relaxed), 4 * 8 * ALIGN);
+        drop(held);
+        assert_eq!(small.kept.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn bin_capacity_and_class_are_stable() {
+        assert_eq!(partition(0, false, 0), None);
+        assert_eq!(partition(LARGEST + 1, false, 0), None);
+        for i in 1..=16 {
+            for uploaded in [false, true] {
+                for gap in [0, 64 << 20, 128 << 20, u64::MAX] {
+                    let (bin, len, cap) = partition(i * ALIGN - 1, uploaded, gap).unwrap();
+                    assert_eq!(bin, (i - 1) as usize + usize::from(uploaded) * 16);
+                    assert_eq!(len, i * ALIGN);
+                    assert_eq!(cap % len, 0);
+                    assert!((2..=8).contains(&(cap / len)));
+                    assert!(cap <= 2 << 20);
+                }
+            }
+        }
+    }
 
     fn counts() -> &'static Counts {
         Box::leak(Box::default())
