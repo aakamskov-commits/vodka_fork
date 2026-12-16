@@ -74,3 +74,38 @@ a null percentage. Shader store failures indicate persistence problems.
 Pipeline blob refusals and writes are separate from translated shader misses.
 Use --all --bundle sessions.zip to include comparison.json for two or more
 sessions with memory summaries. Cache-only launches appear in --compare.
+
+## Texture compaction comparison
+
+Use the same extracted build for both runs. Select its vodka.exe in Game &
+Launcher. Keep the same driver, 1440p profile, DLSS Ultra Quality, RR, FG,
+HDR, save and route. Warm the build first. Close the launcher and game fully
+between runs. In PowerShell from the portable folder, reproduce the previous
+768 MiB reserve for both trials:
+
+    $env:VODKA_OPT_VRAM_RESERVE_MIB = '768'
+    $env:LARP_COMPACT_TEXTURES = 'worker'
+    Start-Process .\vodka-launcher.exe
+
+For the second run, close both processes and use the same shell:
+
+    $env:LARP_COMPACT_TEXTURES = '0'
+    Start-Process .\vodka-launcher.exe
+
+Close the shell to discard the overrides. Disabling compaction can retain
+sparse heaps and increase memory use. Stop if pressure becomes severe.
+Check for Worker and Off in the selected policy line and verify the reserve
+in each run. Keep both runs long enough to reach the prior slowdown.
+
+    py -3 scripts/optimized/analyze-log.py launcher.log --all --bundle comparison.zip
+
+Compare the same duration of gameplay. The ZIP includes counts of logged
+hitches with gpu_wait_ms >= 50, with and without observed relocation activity.
+A null overlap means no slow waits with both counters available. The fields
+mip_relocated_mib and mip_refused cover the interval between presents. Bytes
+measure published allocations, not GPU transfer bytes. A wait may follow a
+move later. Coincidence alone does not establish a cause.
+
+The legacy no_room total includes mip_no_fit (no existing block fits),
+mip_rejected (no density gain), and mip_other (other failures). These are
+cumulative. Compare end values or deltas, never sums of successive reports.

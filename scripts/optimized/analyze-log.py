@@ -13,6 +13,8 @@ from statistics import median
 STAMP = re.compile(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 FIELD = re.compile(r"\b([A-Za-z_][A-Za-z_0-9]*)=(?:Some\()?(-?\d+)(?![\d.])(?:\))?(?=\s|$)")
 POOL = re.compile(r"\bpools=(.*?)(?=\s+[a-z_]+=(?:Some\(|None|\d|[-]))")
+HITCH_NUMBER = re.compile(r"\b(dt_ms|gpu_wait_ms|thin_wait_ms|pso_wait_ms|mip_relocated_mib)=(\d+(?:\.\d+)?)(?=\s|$)")
+HITCH_KEYS = ("dt_ms", "gpu_wait_ms", "thin_wait_ms", "pso_wait_ms", "mip_relocated_mib", "mip_refused")
 EVENTS = {
     "streamline_over_budget": "more than allowed by the VRAM budget",
     "rr_fallback_warning": "not bound in the last",
@@ -29,6 +31,7 @@ KEYS = (
     "window_peak_card_mib", "window_min_budget_mib", "min_headroom_mb",
     "budget_samples", "over_target_samples", "at_budget_samples",
     "level", "pool_mb", "pool_budget_mb", "dropped", "no_room",
+    "moved", "moved_mb", "mip_no_fit", "mip_rejected", "mip_other",
     "window_refused", "ram_mb", "pc_ram_free_mb", "pc_commit_free_mb",
     "reserve_request_mib", "effective_margin_mib", "frame", "band_calls",
     "texture_detail_drop", "pipelines",
@@ -87,6 +90,10 @@ def sessions(lines, include_cache_only=False):
         if "cache reuse" in line and (checkpoint := cache_checkpoint(line)):
             phase, counts = checkpoint
             current["cache"][phase] = counts
+        if "texture compaction: selected policy" in line:
+            match = re.search(r"\bmode=(Off|Worker|Always|UnderPressure)\b", line)
+            if match:
+                current["compaction_mode"] = match[1]
         if "card memory summary" in line:
             f = fields(line)
             if "card_mb" in f and "budget_mb" in f:
@@ -94,6 +101,8 @@ def sessions(lines, include_cache_only=False):
         for kind, token in EVENTS.items():
             if token in line:
                 event = {"time": t, "kind": kind, **fields(line)}
+                if kind == "hitch":
+                    event.update({k: float(v) for k, v in HITCH_NUMBER.findall(line)})
                 if kind == "alias_policy":
                     for k in ("enabled", "source"):
                         m = re.search(r"\b" + k + r'="?([A-Za-z_]+)"?', line)
@@ -103,6 +112,21 @@ def sessions(lines, include_cache_only=False):
     if current["samples"] or (include_cache_only and current["cache"]):
         output.append(current)
     return output
+
+
+def hitch_summary(events):
+    hitches = [e for e in events if e["kind"] == "hitch"]
+    waits = [e for e in hitches if "gpu_wait_ms" in e]
+    slow = [e for e in waits if e["gpu_wait_ms"] >= 50]
+    measured = [e for e in slow if "mip_relocated_mib" in e and "mip_refused" in e]
+    return {
+        "logged": len(hitches),
+        "gpu_wait_samples": len(waits),
+        "gpu_wait_ge_50ms": len(slow),
+        "slow_waits_with_mip_counters": len(measured),
+        "slow_waits_with_relocations": sum(e["mip_relocated_mib"] > 0 for e in measured) if measured else None,
+        "slow_waits_with_refusals": sum(e["mip_refused"] > 0 for e in measured) if measured else None,
+    }
 
 
 def metrics(session):
@@ -115,6 +139,8 @@ def metrics(session):
         "start_utc": session["start"],
         "end_utc": session["end"],
         "cache": session["cache"],
+        "compaction_mode": session.get("compaction_mode"),
+        "hitches": hitch_summary(session["events"]),
         "memory_summaries": len(samples),
         "median_used_mib": median(s["card_mb"] for s in samples),
         "peak_reported_mib": max(max(s["card_mb"], s.get("window_peak_card_mib", 0)) for s in samples),
@@ -150,7 +176,12 @@ def portable_session(session):
             {"time": row["time"], **{k: row[k] for k in KEYS if k in row}}
             for row in session["samples"]
         ],
-        "events": [{"time": e["time"], "kind": e["kind"]} for e in session["events"]],
+        "compaction_mode": session.get("compaction_mode"),
+        "events": [
+            {"time": e["time"], "kind": e["kind"],
+             **{k: e[k] for k in HITCH_KEYS if e["kind"] == "hitch" and k in e}}
+            for e in session["events"]
+        ],
     }
 
 
@@ -160,7 +191,7 @@ def compare_sessions(selected):
         row = {"session": i, "start_utc": session["start"], "cache": session["cache"]}
         if session["samples"]:
             report = metrics(session)
-            for key in ("memory_summaries", "median_used_mib", "peak_reported_mib",
+            for key in ("compaction_mode", "hitches", "memory_summaries", "median_used_mib", "peak_reported_mib",
                         "min_paired_headroom_mib", "pressure_summary_counts"):
                 row[key] = report[key]
         rows.append(row)
@@ -210,6 +241,23 @@ def self_test():
     assert metrics(runs[1])["peak_reported_mib"] == 10300
     assert metrics(runs[1])["event_counts"]["hitch"] == 1
     assert len(around(runs[1], stamp(sample[-1]), 20)["events"]) == 1
+    probe = sessions([
+        sample[2],
+        "2026-01-01T10:00:11Z texture compaction: selected policy mode=Worker",
+        "2026-01-01T10:00:12Z hitch: frame interval exceeded gpu_wait_ms=49.9 mip_relocated_mib=1.00 mip_refused=2",
+        "2026-01-01T10:00:13Z hitch: frame interval exceeded gpu_wait_ms=50.0 mip_relocated_mib=0.25 mip_refused=0 private_id=42",
+        "2026-01-01T10:00:14Z hitch: frame interval exceeded gpu_wait_ms=70.0 mip_relocated_mib=0.00 mip_refused=1",
+        "2026-01-01T10:00:15Z hitch: frame interval exceeded gpu_wait_ms=80.0",
+    ])[0]
+    safe = portable_session(probe)
+    assert safe["compaction_mode"] == "Worker"
+    assert "private_id" not in str(safe)
+    assert metrics(safe)["hitches"] == {
+        "logged": 4, "gpu_wait_samples": 4, "gpu_wait_ge_50ms": 3,
+        "slow_waits_with_mip_counters": 2, "slow_waits_with_relocations": 1,
+        "slow_waits_with_refusals": 1,
+    }
+    assert metrics(runs[1])["hitches"]["slow_waits_with_refusals"] is None
     from tempfile import TemporaryDirectory
     runs[0]["samples"][0]["private_id"] = 123456
     with TemporaryDirectory() as folder:
