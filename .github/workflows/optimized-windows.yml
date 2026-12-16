@@ -44,7 +44,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
-          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests', 'mips::maintenance::')) {
+          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests', 'mips::maintenance::', 'descriptor::shader_heap_tests')) {
             python scripts/optimized/check-tests.py -p larp-gpu --lib $filter
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
