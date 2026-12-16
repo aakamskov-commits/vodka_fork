@@ -44,3 +44,13 @@ descriptor::shader_heap_tests and host::hitch_ via nonempty selections.
 Run the worker/off pair in scripts/optimized/README.md on hardware. Check
 resident memory, pressure, visible detail and >=50 ms GPU waits per minute
 on the same route. Old logs have no per-present relocation breakdown.
+
+## Retained GPU references
+
+Windows CI selects completed list tests, dirty masks, poolheap reset tests
+and primary view generation reuse. These checks do not execute GPU work.
+On hardware follow the fixed-resolution and round-trip tests in
+scripts/optimized/README.md before changing compaction. Compare AliasPool,
+Textures, Copies, RayTracing, free_in_layer_heaps_mb, actual DXGI headroom
+and waits at matched checkpoints. Check for additional stalls during alias
+cleanup, stale materials, corruption and device loss.

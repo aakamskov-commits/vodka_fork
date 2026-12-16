@@ -32,3 +32,15 @@ budget crossing. The 2,266 no_room events are aggregate relocation refusals.
 The older build cannot distinguish the causes. Avoid attributing all to OOM.
 Run the controlled worker/off comparison in scripts/optimized/README.md.
 No change to the default compaction policy or rendering quality.
+
+## Retention follow-up
+
+In a different run, a DLSS round trip coincided with AliasPool rising
+from 876 to 1430 to 1484 MiB. In the fixed-resolution 768 MiB reserve run
+AliasPool stayed at 876 MiB. RayTracing peaked at 1460 and ended at 925 MiB.
+These observations alone do not prove a leak. See BACKPORTS.md under
+scripts/optimized for the selected #961 changes. Hardware impact is open.
+The alias change covers exact releases of tracked members only. It cannot
+reclaim live references or infer ownership from a reused address. A late
+batch may require another queue drain. Test both scenarios before drawing
+conclusions about long sessions.

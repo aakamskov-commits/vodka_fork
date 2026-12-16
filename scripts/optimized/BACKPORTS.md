@@ -70,3 +70,14 @@ maintenance.rs. #3351 changes placement headroom alongside our reserve.
 CPU descriptor copies during BLAS sizing, with no demonstrated RT heap
 savings. #3572 helps large synthetic heap sets. The target log does not
 establish a large scan. No RDNA-specific or Tequila cache policy imported.
+
+[PR #961](https://github.com/skuza-oss/vodka/pull/961), weedeater-png,
+e7695f302e101bdce61d7bc42fef5be559320a1d, GPL-3.0-or-later. Partial port.
+Detach completed small-list allocator leases and shadow references before
+the idle pass. Drop them outside the pool lock. Clear dirty card tracking
+when clearing a recording. Recheck alias placement after invalidating the
+released object's exact view generations. Keep the existing opt-out, three
+submit frames, queue drain, slot generation and linger checks. No global
+placement sweep, TLAS invalidation or changes to live placed textures.
+Review feedback on the broader PR and reports on other versions are not
+evidence of a VRAM fix on the target GPU.
