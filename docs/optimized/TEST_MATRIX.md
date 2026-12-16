@@ -38,3 +38,9 @@ preparation. Record cached and newly translated counts. Repeat the same route
 and run the current analyzer with --compare on a multi-session launcher log.
 Compare startup to startup and render phases to render phases. Do not infer
 a full translation from a warm manifest miss alone.
+
+Post-session guard: Windows CI runs mips::maintenance::, compaction_,
+descriptor::shader_heap_tests and host::hitch_ via nonempty selections.
+Run the worker/off pair in scripts/optimized/README.md on hardware. Check
+resident memory, pressure, visible detail and >=50 ms GPU waits per minute
+on the same route. Old logs have no per-present relocation breakdown.

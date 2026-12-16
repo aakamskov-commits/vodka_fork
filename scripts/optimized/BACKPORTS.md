@@ -40,3 +40,33 @@ Compare the existing diagnostic build first, then this branch. Use matching prof
 - [#2976](https://github.com/skuza-oss/vodka/pull/2976) — fantastic-candy
 - [#2967](https://github.com/skuza-oss/vodka/pull/2967) — fantastic-candy
 - [Moonshine FG copy retention](https://github.com/kyokoxdev/moonshine/blob/24d5e8e722f9735d1904ae4c7e8c7b95783d4507/crates/larp-gpu/src/dlssfg.rs) — kyokoxdev
+
+## Post-session review
+
+All three source Cargo workspaces specify GPL-3.0-or-later. PRs were open
+at review. Each source commit was compared with its PR file diff.
+
+- [#2770](https://github.com/skuza-oss/vodka/pull/2770) by fantastic-candy
+  ([d190b2c](https://github.com/skuza-oss/vodka/commit/d190b2c82a87ff75664baf0c52abf63606265045)).
+  [Moonshine](https://github.com/kyokoxdev/moonshine/commit/52d3cd69315fda1f4285dc8b83ec3c2976bcf0f2)
+  also picked it up. Index groups before filtering aliases. SmallVec holds
+  two handles inline. Three or more can spill. Many aliases can cost more.
+  Keep ordering, publication checks, locks, GPU ownership and fences unchanged.
+- [#2886](https://github.com/skuza-oss/vodka/pull/2886) by fantastic-candy,
+  61b5ee0d2b6c46def3745112546e4e75bd24a920. Removes a Box::leak per
+  registry change. Each thread retains its own peak range capacity. Generation
+  checks add CPU work. Descriptor users must still keep their heaps alive.
+  This addresses host memory only.
+- [#3583](https://github.com/skuza-oss/vodka/pull/3583) by andrewpozdnakov7-jpg,
+  bc0f15d448894c3ec1a3ce085051abd72367f3c2. Adapted publication telemetry
+  with a second refusal counter, existing per-present sampler and separate
+  refusal causes. No new resource references.
+
+[Issue #3541](https://github.com/skuza-oss/vodka/issues/3541) reports an
+8 GB post-sleep improvement with compaction off. Keep the worker default
+pending a matched 12 GB test. #1580 and #1678 are already adapted in
+maintenance.rs. #3351 changes placement headroom alongside our reserve.
+#3279 changes native streaming policy. Neither is included. #3443 reduces
+CPU descriptor copies during BLAS sizing, with no demonstrated RT heap
+savings. #3572 helps large synthetic heap sets. The target log does not
+establish a large scan. No RDNA-specific or Tequila cache policy imported.

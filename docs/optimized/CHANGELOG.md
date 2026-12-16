@@ -9,3 +9,7 @@
 - ef21b80 / af7cf79 — surface failed filters, test idle list capacity without
   a GPU and reject overflow.
 - Offline analyzer — compare cumulative cache counters across launches.
+- e249a02 — reduce temporary allocations in texture candidate grouping (#2770).
+- eb5b139 — replace leaked descriptor range copies with reusable snapshots (#2886).
+- 18a1c36 / 65b49f9 — track mip relocation intervals (#3583) and refusal causes.
+- Analyzer — compare long GPU waits and mip activity, preserving old logs.

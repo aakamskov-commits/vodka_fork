@@ -22,3 +22,13 @@ still requires hardware. Verify the newest run by SHA.
 passed the guarded selections, packaging and SHA-256 verification. Use it as the
 first hardware baseline. The subsequent offline analyzer adds --compare and
 per-checkpoint shader and pipeline counters. It works with existing logs.
+
+## After the first 825a4ba sessions
+
+The owner reported no texture flicker in the tested session. With a 768 MiB
+reserve and stable internal resolution, the last run had 535 logged hitches,
+166 with GPU waits >= 50 ms, minimum paired headroom 180 MiB and no observed
+budget crossing. The 2,266 no_room events are aggregate relocation refusals.
+The older build cannot distinguish the causes. Avoid attributing all to OOM.
+Run the controlled worker/off comparison in scripts/optimized/README.md.
+No change to the default compaction policy or rendering quality.
