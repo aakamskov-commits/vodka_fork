@@ -409,11 +409,16 @@ struct BudgetWindow {
     over_target: u64,
     at_budget: u64,
     min_headroom_mb: Option<i64>,
+    peak_used: u64,
+    min_budget: Option<u64>,
     refused: u64,
 }
 
 impl BudgetWindow {
-    const EMPTY: Self = Self { samples: 0, over_target: 0, at_budget: 0, min_headroom_mb: None, refused: 0 };
+    const EMPTY: Self = Self {
+        samples: 0, over_target: 0, at_budget: 0, min_headroom_mb: None,
+        peak_used: 0, min_budget: None, refused: 0,
+    };
 
     fn observe(&mut self, frame: u64, card: Option<Figures>, refused: u64) -> Option<(Figures, Self)> {
         // Count all pool refusals, including ones the elastic budget can absorb.
@@ -423,6 +428,8 @@ impl BudgetWindow {
         self.samples += 1;
         self.over_target += u64::from(f.used > f.target());
         self.at_budget += u64::from(f.used >= f.budget);
+        self.peak_used = self.peak_used.max(f.used);
+        self.min_budget = Some(self.min_budget.map_or(f.budget, |b| b.min(f.budget)));
         // Pair usage with this sample's effective budget. Subtract before
         // rounding down to MiB so even a one-byte overrun stays negative.
         let room = ((i128::from(f.budget) - i128::from(f.used)) >> 20) as i64;
@@ -487,6 +494,10 @@ pub(crate) fn pressure_tick(frame: u64) {
             shortage,
             card_over = card_floor != 0,
             card_over_budget = card_floor == MOST_PRESSURE,
+            frame,
+            card_used_mib = card.map(|f| f.used >> 20),
+            card_budget_mib = card.map(|f| f.budget >> 20),
+            card_target_mib = card.map(|f| f.target() >> 20),
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \
              chooses); the nearest keep their detail longest"
         );
@@ -574,6 +585,13 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         over_target_samples = interval.over_target,
         at_budget_samples = interval.at_budget,
         min_headroom_mb = interval.min_headroom_mb,
+        window_peak_card_mib = mb(interval.peak_used),
+        window_min_budget_mib = interval.min_budget.map(mb),
+        system_budget_mib = mb(f.system),
+        frame = crate::frame::current(),
+        band_calls = BAND_CALLS.load(Relaxed),
+        texture_detail_drop = texture_drop(),
+        texture_detail_hook = TEXTURE_DROP_PLACED.load(Relaxed),
         window_refused = interval.refused,
         heaps_mb = mb(heaps),
         taken_mb = mb(taken),
@@ -858,6 +876,20 @@ mod tests {
         assert_eq!(shortage(7, 2, GIB, sample.map(|f| f.target())), 7);
         let valid = Figures { budget: 3 * GIB, system: 3 * GIB, ..invalid };
         assert!(pressure_figures(Some(valid)).is_some_and(|f| f.used > f.target()));
+    }
+
+    #[test]
+    fn budget_window_records_peaks_and_resets() {
+        let f = Figures { budget: 10 * GIB, system: 10 * GIB, used: 8 * GIB };
+        let mut window = BudgetWindow::EMPTY;
+        assert!(window.observe(1, Some(f), 0).is_none());
+        let peak = Figures { budget: 9 * GIB, used: 11 * GIB, ..f };
+        assert!(window.observe(2, Some(peak), 0).is_none());
+        let (_, report) = window.observe(SUMMARY_FRAMES, Some(f), 0).unwrap();
+        assert_eq!(report.peak_used, 11 * GIB);
+        assert_eq!(report.min_budget, Some(9 * GIB));
+        assert_eq!(report.min_headroom_mb, Some(-2048));
+        assert_eq!(window, BudgetWindow::EMPTY);
     }
 
     #[test]
