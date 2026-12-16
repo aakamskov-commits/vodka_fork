@@ -47,4 +47,16 @@ The analyzer selects the last session containing memory summaries by default; wi
 
 ## Acceptance criteria
 
-Compare first-flicker time, VRAM median/peak and paired minimum headroom, pressure level distribution, hitch counts per minute, visual quality and crashes. A successful build or unit test does not establish in-game stability. No speculative descriptor/shader changes are enabled in this branch.
+Compare first-flicker time, VRAM median/peak and paired minimum headroom, pressure level distribution, hitch counts per minute, visual quality and crashes. A successful build or unit test does not establish in-game stability. This integration includes NVIDIA promoted CBV changes and defaults ping-pong exchange to off. Allow a cold translation pass.
+
+## Local diagnostic ZIP
+
+After extracting the Actions artifact, run from its root with Python 3.10+.
+Replace the example path and time with your own. Choose a new ZIP name per run.
+
+    py -3 scripts/optimized/analyze-log.py launcher.log --all --bundle sessions.zip
+    py -3 scripts/optimized/analyze-log.py launcher.log --at 2026-01-01T21:30:00+03:00 --bundle flicker.zip
+
+Inspect the ZIP before sharing. It contains UTC times, selected numeric fields
+and known event categories only. No raw lines or files are copied. Console
+and CSV output are more detailed and should stay private.

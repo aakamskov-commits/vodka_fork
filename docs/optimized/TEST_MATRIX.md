@@ -1,0 +1,32 @@
+# Verification
+
+From the repository root with Rust 1.98.1:
+
+    cargo test --locked --lib -p larp-core -p larp-formats -p larp-pipeline -p larp-deflate -p larp-opus
+    python3 scripts/optimized/analyze-log.py --self-test
+    bash linux/tests/launcher.sh
+    python3 -B -m unittest discover -s linux/tests
+    node --test scripts/tests/issue-logs.test.mjs
+
+Windows commands and individual filters live in .github/workflows/optimized-windows.yml.
+Run each selection through scripts/optimized/check-tests.py. Check the summaries
+for nonzero passes and inspect ignored tests. Source guards exclude shipped_replacements,
+which requires the matching release DXC outputs. Check that separately after staging.
+On a physical Windows D3D12 adapter run in isolation:
+
+    cargo test --locked -p larp-gpu --lib placedrt::tests -- --ignored --test-threads=1
+
+Three probes cover adapter charges and enhanced-barrier placed targets. Do not
+interpret software rendering or CI as Blackwell evidence.
+
+## Evening run
+
+Verify dist/vodka-win64.zip against dist/SHA256SUMS.txt before extracting to
+a fresh folder. Keep the prior build. Use a user-supplied game and record build,
+driver, profile, DLSS mode and start time. Target 1440p Series X, HDR, hardware
+RT, RR and 2x FG. Leave reserve and ping-pong unset. Warm up once, then use a
+repeatable route for up to three hours. Note timestamps with UTC offset for skin
+whitening, reflections, flicker, stalls and recovery. Stop on device loss.
+Use scripts/optimized/README.md to create a local bundle. Compare matched
+warm sessions, changing only one variable. Check 9–9.5 GiB and pressure 0–1
+as goals. Measure real and generated FPS independently.

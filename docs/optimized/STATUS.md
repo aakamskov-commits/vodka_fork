@@ -1,0 +1,15 @@
+# Handoff
+
+Branch optimized/0.7.6-integration. Base 0f331e0. See ARCHITECTURE.md for
+the review and KNOWN_ISSUES.md for remaining uncertainty.
+
+Linux passed 137 Rust library tests (two benchmarks ignored), launcher shell
+checks, ten Python archive tests, three Node tests and analyzer self-tests.
+The four source checks in v072_cache_compat.rs passed via rustc --test linked
+to Cargo-built larp-shader, larp-pipeline and blake3. No shipped binaries tested.
+The CI helper accepted seven pipeline tests and rejected an empty filter.
+
+[Original Windows job](https://github.com/aakamskov-commits/vodka_fork/actions/runs/49812913928)
+targets 04d6935 only. Check Actions against the exact head before use.
+The original workflow did not enforce nonempty filters. No physical GPU
+validation yet. Follow TEST_MATRIX.md before considering further ports.

@@ -17,13 +17,26 @@ Sources: Moonshine main at [24d5e8e](https://github.com/kyokoxdev/moonshine/comm
 
 The PR author handles above take precedence over contributor display names used in individual commit messages. No patches change the shader translator in the stability branch. Pipeline manifests may still need updating per executable identity.
 
-## Deliberately separate / deferred
+## Integration additions (GPL-3.0-or-later)
 
-- [#3213](https://github.com/skuza-oss/vodka/pull/3213), shiroaki193: promoted CBV row zero and ping-pong default. NVIDIA flicker reported fixed in short RTX 5080 test on 0.7.5; PR closed unmerged, not game-tested on 0.7.6, translator cache rebuild on all GPUs. Keep on separate experiment.
-- [#3277](https://github.com/skuza-oss/vodka/pull/3277), Marukooh: empty D3D12MA block sweep. Exact patch conflicts with #2669 tests and changes the effective-budget placement policy, pressure floor and several FFI files. Do not silently relax the user cap; evaluate Windows-specific sweep independently.
+- [#3213](https://github.com/skuza-oss/vodka/pull/3213), shiroaki193: promoted CBV row zero and ping-pong default. NVIDIA flicker reported fixed in short RTX 5080 test on 0.7.5; PR closed unmerged, not game-tested on 0.7.6, translator cache rebuild on all GPUs. Included in Integration only alongside the memory changes.
+- [#3277](https://github.com/skuza-oss/vodka/pull/3277), Marukooh: empty D3D12MA block sweep. Exact patch conflicts with #2669 tests and changes the effective-budget placement policy, pressure floor and several FFI files. Only the Windows sweep was adapted, retaining the effective cap.
 - AMD-specific shader changes, Tequila 150% draw distance, all-pipeline retention, VRS, dynamic LOD and RT-off stand-in lighting: do not enable by default for NVIDIA Series X stability testing.
-- Additional candidates: #3020 idle upload memory, #3265 spare host lists, #2874 pipeline dedup, #3009 upload bounds, #3089 small reservation arena, #2964 placed render targets, #2976 pipeline creation, #2946 graphics state reuse. No integration claimed until individual diff/dependency review.
+- Integrated: #3020 idle upload memory, #3265 spare host lists, #2874 pipeline dedup, #3009 upload bounds, #3089 small reservation arena, #2964 placed render targets, #2976 pipeline creation, #2946 graphics state reuse. See the integration review in docs/optimized/ARCHITECTURE.md.
 
 ## Testing
 
 Compare the existing diagnostic build first, then this branch. Use matching profile/settings, warm caches and the same route. Log first flicker time and actual settings; compare paired headroom, pressure, p99/hitches, GPU idle and CPU/queue waits. `LARP_CARD_TIMES=1` is optional and may add overhead, use consistently in paired measurements. Never publish raw personal logs.
+
+## Integration sources
+
+- [#3009](https://github.com/skuza-oss/vodka/pull/3009) — fantastic-candy
+- [#3020](https://github.com/skuza-oss/vodka/pull/3020) — fantastic-candy
+- [#3089](https://github.com/skuza-oss/vodka/pull/3089) — FinSeifert
+- [#2874](https://github.com/skuza-oss/vodka/pull/2874) — fantastic-candy
+- [#2964](https://github.com/skuza-oss/vodka/pull/2964) — x-nihil0, originally Rohan03x
+- [#2946](https://github.com/skuza-oss/vodka/pull/2946) — fantastic-candy
+- [#3265](https://github.com/skuza-oss/vodka/pull/3265) — FinSeifert
+- [#2976](https://github.com/skuza-oss/vodka/pull/2976) — fantastic-candy
+- [#2967](https://github.com/skuza-oss/vodka/pull/2967) — fantastic-candy
+- [Moonshine FG copy retention](https://github.com/kyokoxdev/moonshine/blob/24d5e8e722f9735d1904ae4c7e8c7b95783d4507/crates/larp-gpu/src/dlssfg.rs) — kyokoxdev
