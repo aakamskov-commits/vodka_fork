@@ -17,3 +17,8 @@ validation yet. Follow TEST_MATRIX.md before considering further ports.
 Windows runs 49816881734 and 49818112174 exposed an ignored-only lease_tests
 selection. The capacity test now runs without a device. The COM reuse check
 still requires hardware. Verify the newest run by SHA.
+
+[Windows af7cf79](https://github.com/aakamskov-commits/vodka_fork/actions/runs/49819436846)
+passed the guarded selections, packaging and SHA-256 verification. Use it as the
+first hardware baseline. The subsequent offline analyzer adds --compare and
+per-checkpoint shader and pipeline counters. It works with existing logs.

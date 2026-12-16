@@ -60,3 +60,17 @@ Replace the example path and time with your own. Choose a new ZIP name per run.
 Inspect the ZIP before sharing. It contains UTC times, selected numeric fields
 and known event categories only. No raw lines or files are copied. Console
 and CSV output are more detailed and should stay private.
+
+## Compare cold and warm starts
+
+    py -3 scripts/optimized/analyze-log.py launcher.log --compare
+
+Use a log containing multiple Play sessions. Compare the same checkpoint
+(startup or render phases) across runs with matching settings and driver.
+Each checkpoint shows the latest cumulative counters. Never add checkpoints.
+The hit percentage covers observed disk hits and successful new translations.
+An empty cache object means no checkpoint was logged. Zero observations yield
+a null percentage. Shader store failures indicate persistence problems.
+Pipeline blob refusals and writes are separate from translated shader misses.
+Use --all --bundle sessions.zip to include comparison.json for two or more
+sessions with memory summaries. Cache-only launches appear in --compare.

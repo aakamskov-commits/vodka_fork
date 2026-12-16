@@ -6,3 +6,6 @@
   run all four source guards and verify the portable ZIP digest.
 - d01c696 — local telemetry bundle and missing-budget handling.
 - 7800cb0 — avoid warm manifest churn from the FG copy retention switch.
+- ef21b80 / af7cf79 — surface failed filters, test idle list capacity without
+  a GPU and reject overflow.
+- Offline analyzer — compare cumulative cache counters across launches.

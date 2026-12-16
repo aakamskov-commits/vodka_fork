@@ -49,20 +49,44 @@ def fields(line):
     return result
 
 
-def sessions(lines):
-    current = {"samples": [], "events": [], "start": None, "end": None}
+CACHE_KEYS = (
+    "shader_hits", "shader_misses", "shader_store_failures", "loaded_with_blob",
+    "made_without", "no_entry", "damaged", "refused", "written", "pending_writes",
+    "write_failed", "no_blob_from_host", "not_kept_no_room",
+)
+CACHE_PHASES = ("startup", "render phases")
+
+
+def cache_checkpoint(line):
+    # pipeline/blobs.rs reports cumulative counters, not per-phase increments.
+    for phase in CACHE_PHASES:
+        if f"pipelines: {phase} cache reuse" in line:
+            raw = fields(line)
+            counts = {k: raw[k] for k in CACHE_KEYS if k in raw and raw[k] >= 0}
+            if "shader_hits" in counts and "shader_misses" in counts:
+                total = counts["shader_hits"] + counts["shader_misses"]
+                counts["hit_percent"] = round(100 * counts["shader_hits"] / total, 2) if total else None
+                return phase, counts
+    return None
+
+
+def sessions(lines, include_cache_only=False):
+    current = {"samples": [], "events": [], "cache": {}, "start": None, "end": None}
     output = []
     for line in lines:
         if line.startswith("[launcher] Play ") and not line.startswith("[launcher] Play finished"):
-            if current["samples"]:
+            if current["samples"] or (include_cache_only and current["cache"]):
                 output.append(current)
-            current = {"samples": [], "events": [], "start": None, "end": None}
+            current = {"samples": [], "events": [], "cache": {}, "start": None, "end": None}
         t = stamp(line)
         if t is None:
             continue
         if current["start"] is None:
             current["start"] = t
         current["end"] = t
+        if "cache reuse" in line and (checkpoint := cache_checkpoint(line)):
+            phase, counts = checkpoint
+            current["cache"][phase] = counts
         if "card memory summary" in line:
             f = fields(line)
             if "card_mb" in f and "budget_mb" in f:
@@ -76,7 +100,7 @@ def sessions(lines):
                         if m:
                             event[k] = m.group(1)
                 current["events"].append(event)
-    if current["samples"]:
+    if current["samples"] or (include_cache_only and current["cache"]):
         output.append(current)
     return output
 
@@ -90,6 +114,7 @@ def metrics(session):
     return {
         "start_utc": session["start"],
         "end_utc": session["end"],
+        "cache": session["cache"],
         "memory_summaries": len(samples),
         "median_used_mib": median(s["card_mb"] for s in samples),
         "peak_reported_mib": max(max(s["card_mb"], s.get("window_peak_card_mib", 0)) for s in samples),
@@ -120,7 +145,7 @@ def around(session, when, seconds):
 def portable_session(session):
     """Keep only known numeric measurements and fixed event categories."""
     return {
-        "start": session["start"], "end": session["end"],
+        "start": session["start"], "end": session["end"], "cache": session["cache"],
         "samples": [
             {"time": row["time"], **{k: row[k] for k in KEYS if k in row}}
             for row in session["samples"]
@@ -129,8 +154,23 @@ def portable_session(session):
     }
 
 
+def compare_sessions(selected):
+    rows = []
+    for i, session in enumerate(selected, 1):
+        row = {"session": i, "start_utc": session["start"], "cache": session["cache"]}
+        if session["samples"]:
+            report = metrics(session)
+            for key in ("memory_summaries", "median_used_mib", "peak_reported_mib",
+                        "min_paired_headroom_mib", "pressure_summary_counts"):
+                row[key] = report[key]
+        rows.append(row)
+    return rows
+
+
 def write_bundle(path, selected, when, radius):
     with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        if len(selected) > 1:
+            archive.writestr("comparison.json", json.dumps(compare_sessions(selected), default=str, indent=2))
         for i, original in enumerate(selected, 1):
             session = portable_session(original)
             report = metrics(session)
@@ -145,6 +185,9 @@ def self_test():
         "[launcher] Play test",
         "[stderr] 2026-01-01T10:00:00Z INFO alias pool: sharing policy selected enabled=true source=\"environment\" threshold_mib=10240",
         "[stderr] 2026-01-01T10:00:10Z INFO card memory summary pools=Textures 3000, Copies 1000 card_mb=9000 budget_mb=10000 level=0 budget_samples=900 at_budget_samples=0 min_headroom_mb=Some(500)",
+        "[stderr] 2026-01-01T10:00:11Z pipelines: startup cache reuse shader_hits=0 shader_misses=0",
+        "[stderr] 2026-01-01T10:00:12Z pipelines: render phases cache reuse shader_hits=10 shader_misses=10",
+        "[stderr] 2026-01-01T10:00:13Z pipelines: render phases cache reuse shader_hits=30 shader_misses=10 refused=2 private_id=99",
         "[launcher] Play finished",
         "[launcher] Play test",
         "[stderr] 2026-01-01T11:00:00Z WARN hitch: frame interval exceeded",
@@ -152,6 +195,15 @@ def self_test():
     ]
     runs = sessions(sample)
     assert len(runs) == 2
+    compared = compare_sessions(runs)
+    assert compared[0]["cache"]["startup"]["hit_percent"] is None
+    assert compared[0]["cache"]["render phases"] == {
+        "shader_hits": 30, "shader_misses": 10, "refused": 2, "hit_percent": 75.0,
+    }
+    assert compared[1]["cache"] == {}
+    assert cache_checkpoint("pipelines: startup cache reuse shader_hits=3") is None
+    assert not sessions(sample[3:6])
+    assert len(sessions(sample[3:6], include_cache_only=True)) == 1
     assert runs[0]["samples"][0]["pool_Textures"] == 3000
     assert metrics(runs[0])["alias_policy"][0]["enabled"] == "true"
     assert metrics(runs[0])["min_paired_headroom_mib"] == 500
@@ -164,7 +216,8 @@ def self_test():
         path = Path(folder) / "report.zip"
         write_bundle(path, runs, None, 60)
         with zipfile.ZipFile(path) as archive:
-            assert len(archive.namelist()) == 4
+            assert len(archive.namelist()) == 5
+            assert json.loads(archive.read("comparison.json"))[0]["cache"] == compared[0]["cache"]
             assert all(b"private_id" not in archive.read(n) for n in archive.namelist())
             assert json.loads(archive.read("session-2/summary.json"))["peak_reported_mib"] == 10300
     missing = sessions(["2026-01-01T10:00:10Z card memory summary card_mb=9000 budget_mb=0"])
@@ -175,6 +228,7 @@ def self_test():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", nargs="?", type=Path)
+    p.add_argument("--compare", action="store_true", help="Compare sessions, including cache-only startups")
     p.add_argument("--all", action="store_true", help="Summarize every session with memory telemetry")
     p.add_argument("--at", help="Flicker timestamp, ISO 8601 with explicit offset or Z")
     p.add_argument("--radius", type=int, default=60, help="Event window in seconds")
@@ -190,7 +244,14 @@ def main():
     if args.radius < 0:
         p.error("--radius cannot be negative")
     with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
-        runs = sessions(stream)
+        runs = sessions(stream, include_cache_only=args.compare)
+    if args.compare:
+        if args.all or args.at or args.csv or args.bundle:
+            p.error("Use --compare alone or --all --bundle for a multi-session ZIP")
+        if not runs:
+            p.error("No cache checkpoints or memory summaries found")
+        print(json.dumps(compare_sessions(runs), default=str, indent=2))
+        return
     if not runs:
         p.error("No card memory summaries found")
     selected = runs if args.all else runs[-1:]

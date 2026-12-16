@@ -32,3 +32,9 @@ whitening, reflections, flicker, stalls and recovery. Stop on device loss.
 Use scripts/optimized/README.md to create a local bundle. Compare matched
 warm sessions, changing only one variable. Check 9–9.5 GiB and pressure 0–1
 as goals. Measure real and generated FPS independently.
+
+For a cache comparison, keep the same cache directory and use Full shader
+preparation. Record cached and newly translated counts. Repeat the same route
+and run the current analyzer with --compare on a multi-session launcher log.
+Compare startup to startup and render phases to render phases. Do not infer
+a full translation from a warm manifest miss alone.
