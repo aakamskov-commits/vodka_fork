@@ -23,10 +23,19 @@ EVENTS = {
     "null_descriptor": "left null",
     "indirect_drop": "indirect execution: dropped",
     "alias_policy": "alias pool: sharing policy selected",
+    "alias_cleanup": "alias pool: cleared stale object views after a frame reset",
     "alias_layout": "laid out on the host",
     "pressure_change": "streaming pressure: far streamed textures thinned",
 }
-KEYS = (
+# Match hostmem::POOLS. Never include arbitrary log field names in the bundle.
+POOL_KEYS = tuple("pool_" + name for name in (
+    "Streamed", "Textures", "Copies", "FedHeap", "Geometry", "RayTracing",
+    "Bind", "FrameGen", "Sharpen", "RayReconstruction", "Upload", "ReadBack",
+    "Diagnostics", "AliasPool",
+))
+EVENT_KEYS = {"hitch": HITCH_KEYS, "alias_cleanup": ("keys", "slots")}
+KEYS = POOL_KEYS + (
+    "free_in_layer_heaps_mb", "heaps_mb", "taken_mb", "kept_mb", "committed_mb",
     "card_mb", "budget_mb", "target_mb", "system_budget_mib",
     "window_peak_card_mib", "window_min_budget_mib", "min_headroom_mb",
     "budget_samples", "over_target_samples", "at_budget_samples",
@@ -129,6 +138,25 @@ def hitch_summary(events):
     }
 
 
+def pool_summary(samples):
+    """Report observed values only. Absent pools may have no sample at an endpoint."""
+    report = {}
+    for key in POOL_KEYS:
+        values = [s[key] for s in samples if key in s]
+        if values:
+            report[key.removeprefix("pool_")] = {
+                "observations": len(values),
+                "peak_mib": max(values),
+                "last_mib": samples[-1].get(key),
+                # Compare adjacent windows near the end to avoid startup allocations.
+                "tail_delta_mib": (
+                    median(values[-5:]) - median(values[-10:-5])
+                    if len(samples) >= 10 and all(key in s for s in samples[-10:]) else None
+                ),
+            }
+    return report
+
+
 def metrics(session):
     samples = session["samples"]
     levels = Counter(s["level"] for s in samples if "level" in s)
@@ -142,6 +170,7 @@ def metrics(session):
         "compaction_mode": session.get("compaction_mode"),
         "hitches": hitch_summary(session["events"]),
         "memory_summaries": len(samples),
+        "pools": pool_summary(samples),
         "median_used_mib": median(s["card_mb"] for s in samples),
         "peak_reported_mib": max(max(s["card_mb"], s.get("window_peak_card_mib", 0)) for s in samples),
         "min_paired_headroom_mib": min(
@@ -179,7 +208,7 @@ def portable_session(session):
         "compaction_mode": session.get("compaction_mode"),
         "events": [
             {"time": e["time"], "kind": e["kind"],
-             **{k: e[k] for k in HITCH_KEYS if e["kind"] == "hitch" and k in e}}
+             **{k: e[k] for k in EVENT_KEYS.get(e["kind"], ()) if k in e}}
             for e in session["events"]
         ],
     }
@@ -191,7 +220,7 @@ def compare_sessions(selected):
         row = {"session": i, "start_utc": session["start"], "cache": session["cache"]}
         if session["samples"]:
             report = metrics(session)
-            for key in ("compaction_mode", "hitches", "memory_summaries", "median_used_mib", "peak_reported_mib",
+            for key in ("compaction_mode", "hitches", "pools", "memory_summaries", "median_used_mib", "peak_reported_mib",
                         "min_paired_headroom_mib", "pressure_summary_counts"):
                 row[key] = report[key]
         rows.append(row)
@@ -249,7 +278,21 @@ def self_test():
         "2026-01-01T10:00:14Z hitch: frame interval exceeded gpu_wait_ms=70.0 mip_relocated_mib=0.00 mip_refused=1",
         "2026-01-01T10:00:15Z hitch: frame interval exceeded gpu_wait_ms=80.0",
     ])[0]
+    probe["samples"][0]["pool_Private"] = 123
+    probe["events"].append({"time": probe["start"], "kind": "alias_cleanup", "keys": 12, "slots": 7, "private_id": 25})
     safe = portable_session(probe)
+    assert "pool_Private" not in str(safe)
+    assert safe["events"][-1]["slots"] == 7
+    assert safe["events"][-1]["keys"] == 12
+    assert metrics(safe)["pools"]["Textures"]["peak_mib"] == 3000
+    assert metrics(safe)["pools"]["Textures"]["tail_delta_mib"] is None
+    tail = [{"pool_AliasPool": n} for n in [876] * 5 + [1430] * 4 + [1484]]
+    assert pool_summary(tail)["AliasPool"] == {
+        "observations": 10, "peak_mib": 1484, "last_mib": 1484, "tail_delta_mib": 554,
+    }
+    tail[6] = {}
+    assert pool_summary(tail)["AliasPool"]["tail_delta_mib"] is None
+    assert pool_summary(tail + [{}])["AliasPool"]["last_mib"] is None
     assert safe["compaction_mode"] == "Worker"
     assert "private_id" not in str(safe)
     assert metrics(safe)["hitches"] == {
@@ -265,6 +308,7 @@ def self_test():
         write_bundle(path, runs, None, 60)
         with zipfile.ZipFile(path) as archive:
             assert len(archive.namelist()) == 5
+            assert json.loads(archive.read("session-1/timeline.json"))["samples"][0]["pool_Copies"] == 1000
             assert json.loads(archive.read("comparison.json"))[0]["cache"] == compared[0]["cache"]
             assert all(b"private_id" not in archive.read(n) for n in archive.namelist())
             assert json.loads(archive.read("session-2/summary.json"))["peak_reported_mib"] == 10300

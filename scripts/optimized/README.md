@@ -109,3 +109,20 @@ move later. Coincidence alone does not establish a cause.
 The legacy no_room total includes mip_no_fit (no existing block fits),
 mip_rejected (no density gain), and mip_other (other failures). These are
 cumulative. Compare end values or deltas, never sums of successive reports.
+
+## Memory retention comparison
+
+Use a separate run for resolution changes. Keep compaction on Worker. After
+warming the same save and fixed camera, wait for the pools to stabilize.
+Repeat Ultra Quality to Quality and back three times. Wait at least a minute
+at each setting. Compare the same resolution after each return. For the
+steady route, keep resolution fixed and repeat the same loop. Record the
+times of each return. Use the same reserve in both builds.
+
+The ZIP timeline retains the known hostmem pool sizes and alias_cleanup
+events (candidate keys and slots actually cleared). Slot counts do not
+measure bytes freed. Each pool's tail_delta_mib compares the median of
+the last five reports to the preceding five. Missing observations yield
+null. Use the timeline for earlier peaks and steps. Memory retained after
+each return is a lead to investigate. Different scenes, warming caches
+and driver residency can also change the totals.
