@@ -305,6 +305,24 @@ static POOLS: [Mutex<Pool>; KINDS] =
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
+static GEOMETRY_RELEASES: AtomicU64 = AtomicU64::new(0);
+static GEOMETRY_FALLBACKS: AtomicU64 = AtomicU64::new(0);
+
+/// Active pool capacity and unused bytes. A pending driver release is
+/// outside the pool. Never wait for placement just to fill a log field.
+fn heap_space<H>(pool: &Mutex<Pool<H>>) -> Option<[u64; 2]> {
+    let pool = pool.try_lock().ok()?;
+    Some(pool.heaps.iter().flatten().fold([0, 0], |[total, free], heap| {
+        [total + heap.size, free + heap.free_bytes]
+    }))
+}
+
+pub(crate) fn geometry_stats() -> (Option<[u64; 2]>, Option<u64>, u64, u64) {
+    let dedicated = heap_space(&POOLS[Kind::CardGeometry as usize]);
+    let general_free = heap_space(&POOLS[Kind::Card as usize]).map(|s| s[1]);
+    (dedicated, general_free, GEOMETRY_RELEASES.load(Ordering::Relaxed), GEOMETRY_FALLBACKS.load(Ordering::Relaxed))
+}
+
 fn pool(kind: Kind) -> std::sync::MutexGuard<'static, Pool> {
     POOLS[kind as usize].lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -777,6 +795,9 @@ fn release(kind: Kind, released: Option<Heap>) {
         crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
+        if kind == Kind::CardGeometry {
+            GEOMETRY_RELEASES.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -1112,6 +1133,27 @@ mod tests {
         // when enabled; anything larger than a fixed heap keeps the card's buffer heaps.
         assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20), Kind::Card);
         assert_eq!(fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20), Kind::Upload);
+    }
+
+    #[test]
+    fn geometry_accounting_skips_released_slots_and_busy_pools() {
+        let pool = Mutex::new(Pool {
+            heaps: vec![
+                None,
+                Some(Heap {
+                    heap: (), size: GEOMETRY_TILE_HEAP, free: BTreeMap::new(),
+                    free_bytes: 0, empty_since: None,
+                }),
+            ],
+            growth: Growth::Ready,
+        });
+        assert_eq!(heap_space(&pool), Some([GEOMETRY_TILE_HEAP, 0]));
+        {
+            let mut active = pool.lock().unwrap();
+            assert!(heap_space(&pool).is_none());
+            active.heaps[1].as_mut().unwrap().give_back(0, GEOMETRY_TILE_HEAP);
+        }
+        assert_eq!(heap_space(&pool), Some([GEOMETRY_TILE_HEAP, GEOMETRY_TILE_HEAP]));
     }
 
     #[test]
@@ -1656,6 +1698,9 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
     }
     let chosen = fixed_kind(kind, pool, len);
     let (actual, (heap, number, at)) = take_tiles(chosen, |k| take(device, k, len))?;
+    if actual != chosen {
+        GEOMETRY_FALLBACKS.fetch_add(1, Ordering::Relaxed);
+    }
     crate::hostmem::piece(pool, actual.place(), len);
     Some(Tiles { heap, number, at, len, kind: actual, pool })
 }

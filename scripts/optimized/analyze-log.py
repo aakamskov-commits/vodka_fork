@@ -37,6 +37,8 @@ EVENT_KEYS = {"hitch": HITCH_KEYS, "alias_cleanup": ("keys", "slots")}
 KEYS = POOL_KEYS + (
     "unattributed_card_mb", "copy_bins", "copy_slab_live_mib", "copy_slab_retained_mib",
     "allocators_alive", "allocators_retired",
+    "streamed_free_mib", "card_buffer_free_mib", "geometry_split", "geometry_heap_mib",
+    "geometry_free_mib", "geometry_releases", "geometry_fallbacks",
     "free_in_layer_heaps_mb", "heaps_mb", "taken_mb", "kept_mb", "committed_mb",
     "card_mb", "budget_mb", "target_mb", "system_budget_mib",
     "window_peak_card_mib", "window_min_budget_mib", "min_headroom_mb",
@@ -283,7 +285,9 @@ def self_test():
     probe["samples"][0]["pool_Private"] = 123
     probe["samples"][0].update(fields(
         "unattributed_card_mb=-1 copy_bins=1 copy_slab_live_mib=100 copy_slab_retained_mib=117 "
-        "allocators_alive=8 allocators_retired=0"
+        "allocators_alive=8 allocators_retired=0 geometry_split=1 geometry_heap_mib=Some(448) "
+        "geometry_free_mib=Some(16) geometry_releases=52 geometry_fallbacks=0 "
+        "streamed_free_mib=320 card_buffer_free_mib=None"
     ))
     probe["events"].append({"time": probe["start"], "kind": "alias_cleanup", "keys": 12, "slots": 7, "private_id": 25})
     safe = portable_session(probe)
@@ -291,6 +295,10 @@ def self_test():
     assert safe["samples"][0]["unattributed_card_mb"] == -1
     assert safe["samples"][0]["copy_slab_retained_mib"] == 117
     assert safe["samples"][0]["allocators_retired"] == 0
+    assert safe["samples"][0]["geometry_heap_mib"] == 448
+    assert safe["samples"][0]["geometry_free_mib"] == 16
+    assert safe["samples"][0]["geometry_fallbacks"] == 0
+    assert "card_buffer_free_mib" not in safe["samples"][0]
     assert safe["events"][-1]["slots"] == 7
     assert safe["events"][-1]["keys"] == 12
     assert metrics(safe)["pools"]["Textures"]["peak_mib"] == 3000
