@@ -459,6 +459,10 @@ impl std::ops::Deref for HostLease {
     }
 }
 
+fn idle_list_fits(kept: usize, used: u64, bytes: u64) -> bool {
+    kept < IDLE_MOST.0 && used.checked_add(bytes).is_some_and(|total| total <= IDLE_MOST.1)
+}
+
 impl Drop for HostLease {
     fn drop(&mut self) {
         // One as the pool gives it out, closed and given back and not
@@ -488,7 +492,7 @@ impl Drop for HostLease {
         let pool = usize::from(host.compute);
         let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
         let kept = idle.0[0].len() + idle.0[1].len();
-        if kept < IDLE_MOST.0 && idle.1 + bytes <= IDLE_MOST.1 {
+        if idle_list_fits(kept, idle.1, bytes) {
             idle.0[pool].push(Idle(host, bytes));
             idle.1 += bytes;
             if kept + 1 == IDLE_MOST.0 {
@@ -3261,6 +3265,15 @@ mod lease_tests {
     use super::{HostLease, IDLE, IDLE_FULL, SPARES_KEPT};
     use crate::host::host;
     use crate::queue::QUEUE_TEST;
+
+    #[test]
+    fn idle_pool_respects_both_limits_and_rejects_overflow() {
+        let (lists, bytes) = super::IDLE_MOST;
+        assert!(super::idle_list_fits(lists - 1, bytes - 1, 1));
+        assert!(!super::idle_list_fits(lists, 0, 0));
+        assert!(!super::idle_list_fits(0, bytes, 1));
+        assert!(!super::idle_list_fits(0, 1, u64::MAX));
+    }
 
     fn idle_direct() -> usize {
         IDLE.lock().unwrap_or_else(|e| e.into_inner()).0[0].len()

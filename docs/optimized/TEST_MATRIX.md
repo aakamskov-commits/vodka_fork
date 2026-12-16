@@ -14,9 +14,11 @@ for nonzero passes and inspect ignored tests. Source guards exclude shipped_repl
 which requires the matching release DXC outputs. Check that separately after staging.
 On a physical Windows D3D12 adapter run in isolation:
 
+    cargo test --locked -p larp-gpu --lib lease_tests -- --ignored --test-threads=1
+    cargo test --locked -p larp-gpu --lib idle_back_reopens_after_abandonment_and_detach -- --ignored --test-threads=1
     cargo test --locked -p larp-gpu --lib placedrt::tests -- --ignored --test-threads=1
 
-Three probes cover adapter charges and enhanced-barrier placed targets. Do not
+The lease and deferred-list checks require isolated pools. Three placed RT probes cover adapter charges and enhanced-barrier placed targets. Do not
 interpret software rendering or CI as Blackwell evidence.
 
 ## Evening run

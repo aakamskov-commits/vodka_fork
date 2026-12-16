@@ -13,3 +13,7 @@ The CI helper accepted seven pipeline tests and rejected an empty filter.
 targets 04d6935 only. Check Actions against the exact head before use.
 The original workflow did not enforce nonempty filters. No physical GPU
 validation yet. Follow TEST_MATRIX.md before considering further ports.
+
+Windows runs 49816881734 and 49818112174 exposed an ignored-only lease_tests
+selection. The capacity test now runs without a device. The COM reuse check
+still requires hardware. Verify the newest run by SHA.
