@@ -1,0 +1,29 @@
+# Stability backport audit — VODKA 0.7.6
+
+Baseline: upstream `0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc`, plus the fork's diagnostic baseline `0c80e654a0fd031810d13b7071ebc8fb9ff8d421`.
+
+Sources: Moonshine main at [24d5e8e](https://github.com/kyokoxdev/moonshine/commit/24d5e8e722f9735d1904ae4c7e8c7b95783d4507); [vodka-rdna](https://github.com/VGLALALA/vodka-rdna/tree/706416a850753b4217a851475c10a3bbea097ed1); [Tequila](https://github.com/recompdev/tequila/tree/8d7c1b247353e8973178cf8a552af6842e939f60). VODKA, Moonshine and Tequila declare GPL-3.0-or-later in their workspace manifests. Backports below use the original public VODKA PR patches, not a bulk copy of another fork. All exact old-line contexts were checked for unique matches in the target branch. Upstream license and source notices remain intact; author links below identify original contributors. CPU checks and game validation of the combined branch are separate gates.
+
+| PR | Original GitHub author | Reason | Main risk |
+| --- | --- | --- | --- |
+| [#2669](https://github.com/skuza-oss/vodka/pull/2669) | HombaGay420 | Recover close texture detail after card-only pressure, even with full stream pool | More texture demand during recovery |
+| [#2966](https://github.com/skuza-oss/vodka/pull/2966) | liandraraiane | Queue timing at info only with LARP_CARD_TIMES | Diagnostic overhead when enabled |
+| [#2817](https://github.com/skuza-oss/vodka/pull/2817) | fantastic-candy | Retire resources retained by idle command lists | GPU resource lifetime; isolated D3D12 test still requires device |
+| [#3242](https://github.com/skuza-oss/vodka/pull/3242) | Foam0 (Moonshine credits Egor Golikov) | Avoid redundant worker admission accounting with yielding disabled | Scheduler under load |
+| [#2858](https://github.com/skuza-oss/vodka/pull/2858) | Ki4o112 | Fewer atomic writes on full pager releases | Extra atomic read; no proven speedup on this PC |
+| [#3033](https://github.com/skuza-oss/vodka/pull/3033) | fantastic-candy | Skip RR guide preparation only on matching cached refusal | NGX fallback; two coordinated files |
+| [#2757](https://github.com/skuza-oss/vodka/pull/2757) | fantastic-candy | Refresh idle/reused GPU copies that previously missed first use | Additional necessary transfer work, ordering on real GPU |
+| [#3299](https://github.com/skuza-oss/vodka/pull/3299) | Agellar | Reduce redundant reservation-table scans | Long-session reservation workload |
+
+The PR author handles above take precedence over contributor display names used in individual commit messages. No patches change the shader translator in the stability branch. Pipeline manifests may still need updating per executable identity.
+
+## Deliberately separate / deferred
+
+- [#3213](https://github.com/skuza-oss/vodka/pull/3213), shiroaki193: promoted CBV row zero and ping-pong default. NVIDIA flicker reported fixed in short RTX 5080 test on 0.7.5; PR closed unmerged, not game-tested on 0.7.6, translator cache rebuild on all GPUs. Keep on separate experiment.
+- [#3277](https://github.com/skuza-oss/vodka/pull/3277), Marukooh: empty D3D12MA block sweep. Exact patch conflicts with #2669 tests and changes the effective-budget placement policy, pressure floor and several FFI files. Do not silently relax the user cap; evaluate Windows-specific sweep independently.
+- AMD-specific shader changes, Tequila 150% draw distance, all-pipeline retention, VRS, dynamic LOD and RT-off stand-in lighting: do not enable by default for NVIDIA Series X stability testing.
+- Additional candidates: #3020 idle upload memory, #3265 spare host lists, #2874 pipeline dedup, #3009 upload bounds, #3089 small reservation arena, #2964 placed render targets, #2976 pipeline creation, #2946 graphics state reuse. No integration claimed until individual diff/dependency review.
+
+## Testing
+
+Compare the existing diagnostic build first, then this branch. Use matching profile/settings, warm caches and the same route. Log first flicker time and actual settings; compare paired headroom, pressure, p99/hitches, GPU idle and CPU/queue waits. `LARP_CARD_TIMES=1` is optional and may add overhead, use consistently in paired measurements. Never publish raw personal logs.
