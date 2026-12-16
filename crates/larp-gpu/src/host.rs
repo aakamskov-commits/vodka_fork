@@ -929,11 +929,32 @@ fn sweep() {
     }
     crate::pipeline::save_lists_soon();
     crate::drivercache::start();
+    // End completed list pins before the shadow sweep checks reference counts.
+    let finished = finished();
+    for pool in [&SMALL_LISTS, &SMALL_COMPUTE_LISTS] {
+        release_completed_small(pool, finished);
+    }
     crate::shadow::let_go_idle();
     crate::heaps::trim_idle_card_spare();
-    let finished = finished();
     crate::shadow::trim_uploads(finished, now);
     crate::heapfeed::trim_uploads(finished, now);
+}
+
+/// A burst may leave a closed list idle forever. Detach both the allocator
+/// lease and its shadow pins at the same completion watermark used for reuse.
+/// Keep the reusable list. Neither allocator reset nor final resource release
+/// may run under the pool lock.
+fn release_completed_small<L, C, S>(pool: &Mutex<Vec<(u64, Option<L>, C, Vec<S>)>>, finished: u64) {
+    let mut retired = Vec::new();
+    {
+        let mut entries = pool.lock().unwrap_or_else(|e| e.into_inner());
+        for (number, lease, _, held) in entries.iter_mut() {
+            if *number <= finished && (lease.is_some() || !held.is_empty()) {
+                retired.push((lease.take(), std::mem::take(held)));
+            }
+        }
+    }
+    drop(retired);
 }
 
 /// Detach completed leases while the pool is locked. The native allocator
@@ -2772,6 +2793,18 @@ const DIRTY_CARD_FILLS: u16 = 1 << 11;
 const DIRTY_CARD_DECLARED: u16 = 1 << 12;
 const DIRTY_CARD_CLOSED: u16 = 1 << 13;
 const DIRTY_GPU_WRITES: u16 = 1 << 14;
+
+fn clear_card_pins<F, D, C>(dirty: u16, fills: &Mutex<Vec<F>>, declared: &Mutex<Vec<D>>, closed: &Mutex<Vec<C>>) {
+    if dirty & DIRTY_CARD_FILLS != 0 {
+        fills.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    if dirty & DIRTY_CARD_DECLARED != 0 {
+        declared.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    if dirty & DIRTY_CARD_CLOSED != 0 {
+        closed.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
 
 /// A mask can add a second field to one already marked by this recording.
 /// Only skip the atomic update when *all* the requested fields are dirty.
@@ -12951,6 +12984,9 @@ impl HostList {
         if dirty & DIRTY_CARD_READS != 0 {
             self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
+        // Consuming fills on submission does not cover abandoned recordings.
+        // Declared and closed ranges can also outlive the last submission.
+        clear_card_pins(dirty, &self.card_fills, &self.card_declared, &self.card_closed);
         self.rt_read.store(false, Ordering::Relaxed);
         self.rt_write.store(false, Ordering::Relaxed);
         self.repeat.store(0, Ordering::Relaxed);
@@ -19147,6 +19183,55 @@ mod target_views_and_card_before_tests {
 mod lazy_touch_and_submit_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn completed_small_lists_release_pins_after_unlock_and_keep_in_flight_entries() {
+        struct Pin<'a>(&'a dyn Fn());
+        impl Drop for Pin<'_> {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+        let count = AtomicUsize::new(0);
+        let check;
+        let pool = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let weak = std::sync::Arc::downgrade(&pool);
+        let count_ref = &count;
+        check = move || {
+            let Some(pool) = weak.upgrade() else { return };
+            assert!(pool.try_lock().is_ok());
+            count_ref.fetch_add(1, Ordering::Relaxed);
+        };
+        pool.lock().unwrap().extend([
+            (3, Some(Pin(&check)), 30, vec![Pin(&check)]),
+            (1, None, 10, vec![Pin(&check)]), // Lease already detached by a reuse pass.
+            (2, Some(Pin(&check)), 20, vec![Pin(&check)]),
+        ]);
+        release_completed_small(&pool, 2);
+        release_completed_small(&pool, 2);
+        assert_eq!(count.load(Ordering::Relaxed), 3);
+        {
+            let entries = pool.lock().unwrap();
+            assert_eq!(entries.len(), 3);
+            assert!(entries[0].1.is_some());
+            assert_eq!(entries[0].3.len(), 1);
+            assert_eq!(entries[1].2, 10);
+        }
+        release_completed_small(&pool, 3);
+        assert_eq!(count.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn completed_card_lists_drop_only_the_recorded_pins() {
+        let pin = std::sync::Arc::new(());
+        let make = || Mutex::new(vec![pin.clone()]);
+        let (fills, declared, closed) = (make(), make(), make());
+        clear_card_pins(DIRTY_CARD_FILLS, &fills, &declared, &closed);
+        assert!(fills.lock().unwrap().is_empty());
+        assert_eq!(std::sync::Arc::strong_count(&pin), 3);
+        clear_card_pins(DIRTY_CARD_DECLARED | DIRTY_CARD_CLOSED, &fills, &declared, &closed);
+        assert_eq!(std::sync::Arc::strong_count(&pin), 1);
+    }
 
     #[test]
     fn completed_leases_detach_once_and_leave_in_flight_entries() {
