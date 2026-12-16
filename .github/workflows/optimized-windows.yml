@@ -54,6 +54,8 @@ jobs:
         run: |
           cargo test --locked -p larp-shader --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p larp-gpu --test v072_cache_compat translation_inputs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable Windows package
         shell: pwsh
         run: ./scripts/build-release.ps1 -SkipInstaller
