@@ -669,7 +669,8 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// [`may_grow`] given the look (figures, heaps' bytes at it, copies
 /// admitted since) and the heaps' bytes now.
 fn may_grow_after((figures, at_look, placed): (Option<Figures>, u64, u64), heaps: Option<u64>, bytes: u64) -> bool {
-    let Some(f) = figures else { return true };
+    // A zero DXGI budget is unavailable, not a genuine zero-byte cap.
+    let Some(f) = pressure_figures(figures) else { return true };
     let grown = heaps.map_or(0, |heaps| heaps.saturating_sub(at_look));
     fits_growth(f.target(), f.used, placed, grown, bytes)
 }
@@ -688,7 +689,7 @@ fn fits_growth(target: u64, used: u64, placed: u64, grown: u64, bytes: u64) -> b
 pub(crate) fn may_place(bytes: u64) -> bool {
     let mut look = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     refresh_look(&mut look);
-    let Some(f) = look.figures else { return true };
+    let Some(f) = pressure_figures(look.figures) else { return true };
     if bytes > placement_room_since(f, look.placed, upscaler_on()) {
         return false;
     }
@@ -770,7 +771,8 @@ pub(crate) fn share_pool() -> bool {
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
         Some(&share) => share,
-        None => figures().is_some_and(|f| {
+        // Do not permanently choose a policy from an unavailable DXGI budget.
+        None => pressure_figures(figures()).is_some_and(|f| {
             *BY_BUDGET.get_or_init(|| {
                 let share = f.budget < SHARE_UNDER;
                 tracing::info!(
@@ -795,7 +797,7 @@ pub(crate) fn tight_budget() -> bool {
     static TIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     match TIGHT.get() {
         Some(&tight) => tight,
-        None => figures().is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
+        None => pressure_figures(figures()).is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
     }
 }
 
@@ -902,6 +904,15 @@ mod tests {
         assert_eq!(shortage(7, 2, GIB, sample.map(|f| f.target())), 7);
         let valid = Figures { budget: 3 * GIB, system: 3 * GIB, ..invalid };
         assert!(pressure_figures(Some(valid)).is_some_and(|f| f.used > f.target()));
+    }
+
+    #[test]
+    fn unavailable_budget_does_not_refuse_heap_growth() {
+        let invalid = Figures { budget: 0, system: 0, used: 4 * GIB };
+        assert!(may_grow_after((Some(invalid), 0, 0), Some(0), 64 << 20));
+        assert!(may_grow_after((None, 0, 0), Some(0), 64 << 20));
+        let valid = Figures { budget: 4 * GIB, system: 4 * GIB, ..invalid };
+        assert!(!may_grow_after((Some(valid), 0, 0), Some(0), 64 << 20));
     }
 
     #[test]
