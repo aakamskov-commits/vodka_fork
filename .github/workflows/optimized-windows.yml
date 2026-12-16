@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - optimized/0.7.6-diagnostics
+      - optimized/0.7.6-stability
+      - optimized/0.7.6-nvidia-flicker
   workflow_dispatch:
 
 permissions:
@@ -41,7 +43,16 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
-          cargo test --locked -p larp-gpu --lib cardmem::tests
+          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests')) {
+            cargo test --locked -p larp-gpu --lib $filter
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          cargo test --locked -p larp-gpu --lib --features diagnostics memory::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run shader translator tests
+        shell: pwsh
+        run: |
+          cargo test --locked -p larp-shader --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable Windows package
         shell: pwsh
@@ -55,5 +66,6 @@ jobs:
             dist/SHA256SUMS.txt
             scripts/optimized/analyze-log.py
             scripts/optimized/README.md
+            scripts/optimized/BACKPORTS.md
           if-no-files-found: error
           retention-days: 7
