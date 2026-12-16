@@ -44,7 +44,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
-          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'ownedslab::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests', 'mips::maintenance::', 'descriptor::shader_heap_tests', 'host::hitch_', 'compaction_', 'host::lazy_touch_and_submit_tests::completed_', 'dirty_masks_keep_every_field', 'poolheap::reset_tests', 'descriptor::placed_view_tests::pool_view_keys_')) {
+          foreach ($filter in @('cardmem::tests', 'hostmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'ownedslab::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests', 'mips::maintenance::', 'descriptor::shader_heap_tests', 'host::hitch_', 'compaction_', 'host::lazy_touch_and_submit_tests::completed_', 'dirty_masks_keep_every_field', 'poolheap::reset_tests', 'descriptor::placed_view_tests::pool_view_keys_')) {
             python scripts/optimized/check-tests.py -p larp-gpu --lib $filter
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
