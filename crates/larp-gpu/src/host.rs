@@ -15761,7 +15761,8 @@ impl Plots {
     }
 }
 
-/// A copy counter pair (microseconds and bytes). The once-a-second line
+/// A pair of cumulative counters. Mip relocation bytes and refusals never
+/// drain. For copy time and bytes the once-a-second line
 /// drains these counters *after* a present. Work between that sample and
 /// the drain belongs to the next interval.
 #[derive(Default)]
@@ -15782,6 +15783,16 @@ impl HitchCopies {
         self.carry = self.sample(total);
         self.last = [0; 2];
     }
+}
+
+#[test]
+fn hitch_mip_samples_do_not_repeat_activity_between_presents() {
+    let mut activity = HitchCopies::default();
+    activity.sample([10 << 20, 1]); // First present establishes a baseline.
+    assert_eq!(activity.sample([26 << 20, 1]), [16 << 20, 0]);
+    assert_eq!(activity.sample([26 << 20, 5]), [0, 4]);
+    assert_eq!(activity.sample([32 << 20, 5]), [6 << 20, 0]);
+    assert_eq!(activity.sample([32 << 20, 5]), [0, 0]);
 }
 
 #[test]
@@ -15827,6 +15838,7 @@ struct Meter {
     intervals: Vec<u32>,
     prep_copies: HitchCopies,
     back_copies: HitchCopies,
+    mip_activity: HitchCopies,
     /// The caption the window had, once read.
     caption: Option<Vec<u16>>,
     plots: Plots,
@@ -15846,6 +15858,7 @@ impl Meter {
             intervals: Vec::new(),
             prep_copies: HitchCopies::default(),
             back_copies: HitchCopies::default(),
+            mip_activity: HitchCopies::default(),
             caption: None,
             plots: Plots::new(),
         }
@@ -15895,13 +15908,14 @@ impl Meter {
         let drawn_now = crate::draw::drawn();
         let frame_draws = drawn_now.saturating_sub(HITCH_DRAWN_PREV.swap(drawn_now, Ordering::Relaxed));
         let thresh = hitch_threshold_us();
-        let [copies, back] = if thresh != 0 {
+        let [copies, back, [mip_relocated, mip_no_room]] = if thresh != 0 {
             [
                 self.prep_copies.sample(PREPARING.each_ref().map(|v| v.load(Ordering::Relaxed))),
                 self.back_copies.sample(COPY_BACK.each_ref().map(|v| v.load(Ordering::Relaxed))),
+                self.mip_activity.sample(crate::mips::relocation_totals()),
             ]
         } else {
-            [[0; 2]; 2]
+            [[0; 2]; 3]
         };
         if let Some(before) = self.presented.replace(now) {
             let dt_us = (now - before).as_micros().min(u128::from(u32::MAX)) as u32;
@@ -15925,6 +15939,8 @@ impl Meter {
                     copies_mb = format_args!("{:.2}", copies[1] as f64 / 1e6),
                     copyback_ms = format_args!("{:.1}", back[0] as f64 / 1e3),
                     copyback_mb = format_args!("{:.2}", back[1] as f64 / 1e6),
+                    mip_no_room,
+                    mip_relocated_mib = format_args!("{:.2}", mip_relocated as f64 / (1 << 20) as f64),
                     draws = frame_draws,
                     making = crate::pipeline::making(),
                     "hitch: frame interval exceeded threshold"

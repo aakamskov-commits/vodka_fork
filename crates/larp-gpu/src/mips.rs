@@ -2737,9 +2737,8 @@ fn try_trim(mips: &RwLock<Option<Mips>>, last: &AtomicU64, frame: u64) -> bool {
 // (`object_asked`: the object has the texture itself) and its upload has
 // gone. Textures of several planes are left where they are.
 //
-// By default, submit places textures under pressure, outside the handles
-// lock. LARP_COMPACT_TEXTURES=worker tests background placement under the
-// same pressure policy. Both publish on submit. 0 disables compaction,
+// By default a worker places textures under pressure. LARP_COMPACT_TEXTURES=sync
+// places on submission outside the handles lock under the same pressure policy. Both publish on submit. 0 disables compaction,
 // and always forces fragmentation checks even without pressure.
 
 /// The most bytes and textures moved at one look under VRAM pressure.
@@ -2808,7 +2807,11 @@ fn single_plane_subresources(desc: &D3D12_RESOURCE_DESC) -> Option<u32> {
 
 fn current_compaction_mode() -> CompactionMode {
     static MODE: OnceLock<CompactionMode> = OnceLock::new();
-    *MODE.get_or_init(|| compaction_mode(std::env::var("LARP_COMPACT_TEXTURES").ok().as_deref()))
+    *MODE.get_or_init(|| {
+        let mode = compaction_mode(std::env::var("LARP_COMPACT_TEXTURES").ok().as_deref());
+        tracing::info!(?mode, "texture compaction: selected policy");
+        mode
+    })
 }
 
 // Same-thread supplements to texheap::sparse and texheap::relocate.
@@ -2886,6 +2889,12 @@ fn compaction_pressure(figures: Option<(crate::cardmem::Figures, u64)>, always: 
 /// moves refused for room.
 pub(crate) fn compacted() -> [u64; 4] {
     std::array::from_fn(|i| COMPACTED[i].load(Relaxed))
+}
+
+/// Cumulative allocation bytes published and relocation refusals. The worker
+/// can report a refusal independently of publication on the submission thread.
+pub(crate) fn relocation_totals() -> [u64; 2] {
+    [COMPACTED[1].load(Relaxed), COMPACTED[3].load(Relaxed)]
 }
 
 /// Diagnostics builds with `LARP_KEPT_CHECK=1` (read once): a change
