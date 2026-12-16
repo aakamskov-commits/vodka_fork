@@ -63,6 +63,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
     // post-processing settings are hashed separately in identity_now.
     "LARP_DATA_DIR",
+    "LARP_FG_COPY_TRIM",
     "LARP_LOADED_DETILE",
     "LARP_SDL",
     "LARP_UPLOAD_ARENA_SHARED",
@@ -1097,10 +1098,10 @@ mod tests {
     }
 
     #[test]
-    fn rt_memory_settings_preserve_blob_and_manifest_identity() {
+    fn rt_and_fg_memory_settings_preserve_blob_and_manifest_identity() {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
-        for key in ["LARP_RT_COMPACT_PREBUILT", "LARP_RT_COMPACT_MOST", "LARP_RT_SLAB_HEAPS"] {
+        for key in ["LARP_FG_COPY_TRIM", "LARP_RT_COMPACT_PREBUILT", "LARP_RT_COMPACT_MOST", "LARP_RT_SLAB_HEAPS"] {
             assert!(!affects_blobs(OsStr::new(key)));
             for value in ["0", "1", "256"] {
                 let mut changed = base.clone();

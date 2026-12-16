@@ -562,6 +562,78 @@ fn copy_slot<T>(pool: &[Arc<T>], fits: impl Fn(&T) -> bool) -> Option<CopySlot> 
     idle.map(CopySlot::Replace).or_else(|| (pool.len() < COPY_SLOTS).then_some(CopySlot::New))
 }
 
+/// While generation runs, input copy pairs that sat idle are let go, one a
+/// present, down to the most that were busy at once over the last 10 to 20
+/// seconds and one spare. A hitch can hold up to [`COPY_SLOTS`] pairs (two
+/// textures of the render size each); before, they stayed until generation
+/// stopped. `LARP_FG_COPY_TRIM=0` keeps them.
+fn trim_spare_copies(now: Instant) {
+    if !copy_trim_enabled() {
+        return;
+    }
+    // A recording may be allocating its pair: try again next present.
+    let Ok(mut pool) = COPIES.try_lock() else { return };
+    let busy = pool.iter().filter(|pair| Arc::strong_count(pair) > 1).count();
+    let keep = held(&BUSY_PEAK).note(busy, now) + SPARE_COPIES;
+    let Some(index) = spare_to_let_go(&pool, keep, |pair| Arc::strong_count(pair) == 1) else { return };
+    let pair = pool.remove(index);
+    let left = pool.len();
+    drop(pool);
+    drop(pair);
+    if COPIES_TRIMMED.fetch_add(1, Relaxed) == 0 {
+        tracing::info!(
+            left,
+            busy,
+            "frame generation: idle input copies beyond what recent frames needed are let go \
+             (LARP_FG_COPY_TRIM=0 keeps them)"
+        );
+    }
+}
+
+/// Idle pairs kept beyond the busiest moment of the last 10 to 20 seconds.
+const SPARE_COPIES: usize = 1;
+const PEAK_WINDOW: Duration = Duration::from_secs(10);
+static BUSY_PEAK: Mutex<BusyPeak> = Mutex::new(BusyPeak { current: 0, previous: 0, started: None });
+static COPIES_TRIMMED: AtomicU64 = AtomicU64::new(0);
+
+fn copy_trim_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| copy_trim_setting(std::env::var("LARP_FG_COPY_TRIM").ok().as_deref()))
+}
+
+fn copy_trim_setting(value: Option<&str>) -> bool {
+    !matches!(value.map(str::trim), Some("0" | "off" | "false"))
+}
+
+/// The most pairs busy at once in this window and the one before.
+#[derive(Debug)]
+struct BusyPeak {
+    current: usize,
+    previous: usize,
+    started: Option<Instant>,
+}
+
+impl BusyPeak {
+    fn note(&mut self, busy: usize, now: Instant) -> usize {
+        let started = *self.started.get_or_insert(now);
+        if now.saturating_duration_since(started) >= PEAK_WINDOW {
+            self.previous = self.current;
+            self.current = 0;
+            self.started = Some(now);
+        }
+        self.current = self.current.max(busy);
+        self.current.max(self.previous)
+    }
+}
+
+/// The last idle pair, while the pool holds more than `keep`.
+fn spare_to_let_go<T>(pool: &[T], keep: usize, idle: impl Fn(&T) -> bool) -> Option<usize> {
+    if pool.len() <= keep {
+        return None;
+    }
+    pool.iter().rposition(idle)
+}
+
 /// Inputs by title list until submission, or `None` if the upscale or
 /// the input copy failed.
 static PENDING: Mutex<Vec<(usize, Option<Inputs>)>> = Mutex::new(Vec::new());
@@ -1934,6 +2006,7 @@ pub(crate) fn present(
         clean_idle_inputs();
         return false;
     }
+    trim_spare_copies(arrival);
     if target.0 == Generator::Dlss {
         return streamline_frame(host, swap_chain, shown, over, size, window, format, plain, target.1);
     }
@@ -3018,6 +3091,43 @@ mod tests {
             let show = deliver_kept(paired, || { calls += 1; Show::NotSubmitted });
             assert_eq!(calls, if paired { 2 } else { 1 });
             assert!(show.due(Duration::from_millis(20)).is_none());
+        }
+    }
+
+    #[test]
+    fn spare_copies_follow_the_busiest_recent_moment() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut peak = super::BusyPeak { current: 0, previous: 0, started: None };
+        assert_eq!(peak.note(2, at(0)), 2);
+        assert_eq!(peak.note(9, at(3)), 9, "a hitch raises the peak at once");
+        assert_eq!(peak.note(2, at(9)), 9);
+        // The next window still remembers the hitch.
+        assert_eq!(peak.note(2, at(10)), 9);
+        assert_eq!(peak.note(3, at(19)), 9);
+        // Two windows on, only what was busy since counts.
+        assert_eq!(peak.note(2, at(20)), 3);
+        assert_eq!(peak.note(2, at(30)), 2);
+    }
+
+    #[test]
+    fn spare_pairs_go_one_at_a_time_and_never_a_busy_one() {
+        let idle = |pair: &(bool,)| pair.0;
+        let pool = [(true,), (false,), (true,), (false,)];
+        assert_eq!(super::spare_to_let_go(&pool, 4, idle), None);
+        assert_eq!(super::spare_to_let_go(&pool, 3, idle), Some(2));
+        assert_eq!(super::spare_to_let_go(&pool, 0, idle), Some(2));
+        let busy = [(false,), (false,), (false,)];
+        assert_eq!(super::spare_to_let_go(&busy, 1, idle), None);
+    }
+
+    #[test]
+    fn copy_trim_is_on_unless_turned_off() {
+        assert!(super::copy_trim_setting(None));
+        assert!(super::copy_trim_setting(Some("1")));
+        for off in ["0", "off", "false", " 0 "] {
+            assert!(!super::copy_trim_setting(Some(off)));
         }
     }
 
