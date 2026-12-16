@@ -6,6 +6,7 @@ on:
       - optimized/0.7.6-diagnostics
       - optimized/0.7.6-stability
       - optimized/0.7.6-nvidia-flicker
+      - optimized/0.7.6-integration
   workflow_dispatch:
 
 permissions:
@@ -43,11 +44,16 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
-          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests')) {
+          foreach ($filter in @('cardmem::tests', 'card_clock_tests', 'list::thin::', 'pager::tests', 'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests', 'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests', 'pipeline::created', 'pipeline::make::tests', 'live_stream_', 'heaps::tests', 'texheap::tests', 'placedrt::tests', 'dlssfg::tests', 'lease_tests')) {
             cargo test --locked -p larp-gpu --lib $filter
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           cargo test --locked -p larp-gpu --lib --features diagnostics memory::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test XMem arenas
+        shell: pwsh
+        run: |
+          cargo test --locked -p larp-hle --lib small_block_tests -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run shader translator tests
         shell: pwsh
