@@ -18,6 +18,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
+      - name: Preserve shader declaration bytes on the Windows runner
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -73,6 +75,13 @@ jobs:
         run: |
           ./scripts/build-release.ps1 -SkipInstaller
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $upstream = Join-Path $env:RUNNER_TEMP 'vodka-0.7.7-win64.zip'
+          curl.exe -fsSL --retry 3 https://github.com/skuza-oss/vodka/releases/download/v0.7.7/vodka-win64.zip -o $upstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/optimized/stage-shaders.py $upstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build-release.ps1 -SkipBuild -SkipInstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash dist/vodka-win64.zip -Algorithm SHA256).Hash
           if ((Get-Content dist/SHA256SUMS.txt) -notcontains "$hash  vodka-win64.zip") {
             throw "Portable ZIP checksum missing or incorrect"
@@ -83,6 +92,13 @@ jobs:
           $env:VODKA_SHADER_REPLACE_DIR = (Resolve-Path dist/vodka-win64/shader-replace).Path
           python scripts/optimized/check-tests.py -p larp-gpu --test v072_cache_compat shipped_replacements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify launcher fingerprint and refusal to repair tampered DXIL
+        shell: pwsh
+        run: |
+          foreach ($filter in @('bundled_shader_fingerprint', 'legacy_updater_repairs_the_release_pack_but_cannot_mask_damaged_dxil')) {
+            python scripts/optimized/check-tests.py --manifest-path launcher/src-tauri/Cargo.toml --release --target-dir target/launcher $filter -- --ignored
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Upload test package (not a public release)
         uses: actions/upload-artifact@v4
         with:

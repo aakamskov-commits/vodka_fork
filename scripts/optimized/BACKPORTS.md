@@ -18,3 +18,16 @@ The source projects and these adaptations use GPL-3.0-or-later. Original notices
 Fork diagnostics and zero-budget handling use 2b0331f, b2348a1, 03a02be, 373ca01,
 e79f5de and 67f0b52 as references. Keep the 0.7.7 slab reservation accounting
 and copy admission cap. All gameplay effects require hardware verification.
+
+## Shader packaging
+
+The upstream [v0.7.7 portable archive](https://github.com/skuza-oss/vodka/releases/download/v0.7.7/vodka-win64.zip)
+has SHA-256 `33adef9bf127396137a40876e6ff0eae59da65ca95745c61224234db10961971`.
+Its 183 shader files pass the original v072_cache_compat release hashes.
+The previous launcher digest covered 182 members and omitted the new
+6f225b641c5b0708.compute.dxil. Regenerate the aggregate from the verified
+release pack. Keep all per-file guards and the tampering test intact.
+
+CI checks the source tree identities and the download digest. It stages only
+replacement DXIL from that release when compiler outputs differ. Metadata
+must match byte for byte. Both executables are built from the fork.

@@ -15,3 +15,8 @@ Record idle baselines, peaks, paired headroom, pressure, hitch counts per minute
 recovery and retained copies. Compare official 0.7.7 as a control where possible.
 Review clothing, near textures, reflections, subtitles and menu motion separately.
 Only then test a DLSS change or one optional override. Keep saves and caches.
+
+The published v0.7.7 ZIP passed the full local replacement hash test. CI
+repackages with verified DXIL and also runs the launcher's two normally
+ignored release-pack checks. Inspect scripts/optimized/BACKPORTS.md before
+changing shader inputs or the upstream release.
