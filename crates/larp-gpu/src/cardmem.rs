@@ -668,7 +668,7 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 }
 
 fn may_grow_after(l: Look, heaps: Option<u64>, slabs: u64, bytes: u64) -> bool {
-    let Some(f) = l.figures else { return true };
+    let Some(f) = pressure_figures(l.figures) else { return true };
     let grown = heaps.map_or(0, |heaps| heaps.saturating_sub(l.heaps));
     fits_growth(f.target(), f.used, l.placed, grown, slabs.saturating_sub(l.slabs), bytes)
 }
@@ -688,7 +688,7 @@ fn fits_growth(target: u64, used: u64, placed: u64, grown: u64, slabs: u64, byte
 pub(crate) fn may_place(bytes: u64) -> bool {
     let mut look = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     refresh_look(&mut look);
-    let Some(f) = look.figures else { return true };
+    let Some(f) = pressure_figures(look.figures) else { return true };
     if bytes > look.room(f) {
         return false;
     }
@@ -806,18 +806,44 @@ fn placement_room() -> u64 {
 /// so a card with room keeps a host copy of its own for each resource.
 /// `LARP_ALIAS_SHARE=1` or `0` says it for the run, whatever the card.
 pub(crate) fn share_pool() -> bool {
-    static ASKED: std::sync::LazyLock<Option<bool>> =
-        std::sync::LazyLock::new(|| match std::env::var("LARP_ALIAS_SHARE").as_deref() {
+    static ASKED: std::sync::LazyLock<Option<bool>> = std::sync::LazyLock::new(|| {
+        let asked = match std::env::var("LARP_ALIAS_SHARE").as_deref() {
             Ok("1") => Some(true),
             Ok("0") => Some(false),
             _ => None,
-        });
+        };
+        if let Some(share) = asked {
+            // Do not sample DXGI or take additional locks on the override path.
+            tracing::info!(
+                enabled = share,
+                source = "environment",
+                threshold_mib = SHARE_UNDER >> 20,
+                "alias pool: sharing policy selected"
+            );
+        }
+        asked
+    });
     // By the first figures there are, and then for the run: the budget
     // moves while the title runs, and a pool laid out is not taken apart.
     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
         Some(&share) => share,
-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+        // Do not permanently choose a policy from an unavailable DXGI budget.
+        None => pressure_figures(figures()).is_some_and(|f| {
+            *BY_BUDGET.get_or_init(|| {
+                let share = f.budget < SHARE_UNDER;
+                tracing::info!(
+                    enabled = share,
+                    source = "budget",
+                    budget_mib = f.budget >> 20,
+                    system_budget_mib = f.system >> 20,
+                    used_mib = f.used >> 20,
+                    threshold_mib = SHARE_UNDER >> 20,
+                    "alias pool: sharing policy selected"
+                );
+                share
+            })
+        }),
     })
 }
 
@@ -828,7 +854,7 @@ pub(crate) fn tight_budget() -> bool {
     static TIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     match TIGHT.get() {
         Some(&tight) => tight,
-        None => figures().is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
+        None => pressure_figures(figures()).is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
     }
 }
 
@@ -926,6 +952,16 @@ mod tests {
     const GIB: u64 = 1 << 30;
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
+
+    #[test]
+    fn unavailable_budget_does_not_refuse_heap_growth() {
+        let invalid = Figures { budget: 0, system: 0, used: 4 * GIB };
+        let valid = Figures { budget: 4 * GIB, system: 4 * GIB, ..invalid };
+        let may_add = |figures| may_grow_after(Look { figures, ..Look::default() }, Some(0), 0, 64 << 20);
+        assert!(may_add(Some(invalid)));
+        assert!(may_add(None));
+        assert!(!may_add(Some(valid)));
+    }
 
     #[test]
     fn zero_budget_skips_pressure_sampling_but_keeps_refusals() {
