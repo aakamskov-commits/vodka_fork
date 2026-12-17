@@ -1,0 +1,97 @@
+name: Optimized Windows test build
+
+on:
+  push:
+    branches:
+      - optimized/0.7.7-integration
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: optimized-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test offline log analyzer
+        shell: pwsh
+        run: python scripts/optimized/analyze-log.py --self-test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install launcher tooling
+        shell: pwsh
+        run: |
+          npm install --global pnpm@11.21.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run GPU memory unit tests
+        shell: pwsh
+        run: |
+          Remove-Item Env:VODKA_OPT_VRAM_RESERVE_MIB -ErrorAction SilentlyContinue
+          foreach ($filter in @(
+            'cardmem::tests', 'hostmem::tests', 'list::thin::', 'pager::tests',
+            'memory::tests', 'regions::tests', 'dlss::tests', 'rr::tests',
+            'pieces::upload_tests', 'staging::tests', 'heapfeed::trim_tests',
+            'heapfeed::tests', 'pipeline::created', 'pipeline::make::tests',
+            'heaps::tests', 'ownedslab::tests', 'allocators::tests', 'texheap::tests',
+            'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests',
+            'mips::maintenance::', 'descriptor::shader_heap_tests', 'host::hitch_',
+            'compaction_', 'shader_cache::tests'
+          )) {
+            python scripts/optimized/check-tests.py -p larp-gpu --lib $filter
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python scripts/optimized/check-tests.py -p larp-gpu --lib --features diagnostics memory::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test DirectStorage cache
+        shell: pwsh
+        run: |
+          python scripts/optimized/check-tests.py -p larp-hle --lib inflate_cache::tests -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run shader translator tests
+        shell: pwsh
+        run: |
+          python scripts/optimized/check-tests.py -p larp-shader --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/optimized/check-tests.py -p larp-gpu --test v072_cache_compat -- --skip shipped_replacements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build portable Windows package
+        shell: pwsh
+        run: |
+          ./scripts/build-release.ps1 -SkipInstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash dist/vodka-win64.zip -Algorithm SHA256).Hash
+          if ((Get-Content dist/SHA256SUMS.txt) -notcontains "$hash  vodka-win64.zip") {
+            throw "Portable ZIP checksum missing or incorrect"
+          }
+      - name: Verify the staged shader pack against upstream hashes
+        shell: pwsh
+        run: |
+          $env:VODKA_SHADER_REPLACE_DIR = (Resolve-Path dist/vodka-win64/shader-replace).Path
+          python scripts/optimized/check-tests.py -p larp-gpu --test v072_cache_compat shipped_replacements
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload test package (not a public release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-optimized-windows-${{ github.sha }}
+          path: |
+            dist/vodka-win64.zip
+            dist/SHA256SUMS.txt
+            scripts/optimized/analyze-log.py
+            scripts/optimized/README.md
+            scripts/optimized/BACKPORTS.md
+          if-no-files-found: error
+          retention-days: 7
