@@ -123,7 +123,7 @@ impl Figures {
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        target_with_reserve(self.budget, requested_reserve())
     }
 
     /// Respect a lower launch budget. A zero DXGI budget gives no usable limit.
@@ -159,6 +159,30 @@ impl Figures {
 /// room.)
 /// (LarpCity PR #5691.)
 const MARGIN_LEAST: u64 = 160 << 20;
+
+/// Optional fork-only experiment. Preserve the upstream policy unless the
+/// player explicitly requests a larger safety margin. Read once per process.
+fn requested_reserve() -> u64 {
+    static RESERVE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RESERVE.get_or_init(|| {
+        let value = std::env::var("VODKA_OPT_VRAM_RESERVE_MIB").ok();
+        parse_reserve(value.as_deref())
+    })
+}
+
+fn parse_reserve(value: Option<&str>) -> u64 {
+    match value.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(0) | None => 0,
+        Some(mib) => mib.clamp(256, 2048) << 20,
+    }
+}
+
+/// Keep the upstream margin as a floor. Limit the optional reserve to an
+/// eighth of the budget so a small card is not starved by a large request.
+fn target_with_reserve(budget: u64, reserve: u64) -> u64 {
+    let baseline = (budget / 32).max(MARGIN_LEAST);
+    budget.saturating_sub(baseline.max(reserve.min(budget / 8)))
+}
 /// The bounds of [`Figures::reserve`].
 const RESERVE_LEAST: u64 = 256 << 20;
 const RESERVE_MOST: u64 = 1 << 30;
@@ -428,11 +452,16 @@ struct BudgetWindow {
     over_target: u64,
     at_budget: u64,
     min_headroom_mb: Option<i64>,
+    peak_used: u64,
+    min_budget: Option<u64>,
     refused: u64,
 }
 
 impl BudgetWindow {
-    const EMPTY: Self = Self { samples: 0, over_target: 0, at_budget: 0, min_headroom_mb: None, refused: 0 };
+    const EMPTY: Self = Self {
+        samples: 0, over_target: 0, at_budget: 0, min_headroom_mb: None,
+        peak_used: 0, min_budget: None, refused: 0,
+    };
 
     fn observe(&mut self, frame: u64, card: Option<Figures>, refused: u64) -> Option<(Figures, Self)> {
         // Count all pool refusals, including ones the elastic budget can absorb.
@@ -442,6 +471,8 @@ impl BudgetWindow {
         self.samples += 1;
         self.over_target += u64::from(f.used > f.target());
         self.at_budget += u64::from(f.used >= f.budget);
+        self.peak_used = self.peak_used.max(f.used);
+        self.min_budget = Some(self.min_budget.map_or(f.budget, |b| b.min(f.budget)));
         // Pair usage with this sample's effective budget. Subtract before
         // rounding down to MiB so even a one-byte overrun stays negative.
         let room = ((i128::from(f.budget) - i128::from(f.used)) >> 20) as i64;
@@ -506,6 +537,10 @@ pub(crate) fn pressure_tick(frame: u64) {
             shortage,
             card_over = card_floor != 0,
             card_over_budget = card_floor == MOST_PRESSURE,
+            frame,
+            card_used_mib = card.map(|f| f.used >> 20),
+            card_budget_mib = card.map(|f| f.budget >> 20),
+            card_target_mib = card.map(|f| f.target() >> 20),
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \
              chooses); the nearest keep their detail longest"
         );
@@ -576,6 +611,8 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .join(", ");
     let free = mb(a.free[crate::hostmem::Place::Card as usize]);
     let (slab_live, slab_kept) = crate::ownedslab::stats();
+    let [allocators_alive, allocators_retired] = crate::allocators::lifetime_counts();
+    let (geo, general_free) = crate::heaps::geometry_stats();
     let rt = crate::rt::memory();
     #[cfg(windows)]
     let [ram_mb, committed_mb, pc_ram_free_mb, pc_commit_free_mb] = host_memory_mb();
@@ -588,6 +625,12 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         pc_ram_free_mb,
         pc_commit_free_mb,
         free_in_layer_heaps_mb = free,
+        streamed_free_mib = mb(a.streamed_free),
+        card_buffer_free_mib = general_free.map(mb),
+        geometry_heap_mib = geo.map(|s| mb(s[0])),
+        geometry_free_mib = geo.map(|s| mb(s[1])),
+        allocators_alive,
+        allocators_retired,
         card_mb = mb(f.used),
         unattributed_card_mb = a.unattributed_card_mb(f.used),
         budget_mb = mb(f.budget),
@@ -596,6 +639,15 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         over_target_samples = interval.over_target,
         at_budget_samples = interval.at_budget,
         min_headroom_mb = interval.min_headroom_mb,
+        window_peak_card_mib = mb(interval.peak_used),
+        window_min_budget_mib = interval.min_budget.map(mb),
+        system_budget_mib = mb(f.system),
+        reserve_request_mib = mb(requested_reserve()),
+        effective_margin_mib = mb(f.budget.saturating_sub(f.target())),
+        frame = crate::frame::current(),
+        band_calls = BAND_CALLS.load(Relaxed),
+        texture_detail_drop = texture_drop(),
+        texture_detail_hook = TEXTURE_DROP_PLACED.load(Relaxed),
         window_refused = interval.refused,
         heaps_mb = mb(heaps),
         taken_mb = mb(taken),
@@ -952,6 +1004,35 @@ mod tests {
     const GIB: u64 = 1 << 30;
     /// A Series S-like budget: what the system gives an 8 GB card.
     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
+
+    #[test]
+    fn optional_reserve_is_bounded_and_preserves_upstream_default() {
+        let budget = 10450 << 20;
+        assert_eq!(target_with_reserve(budget, 0), budget - budget / 32);
+        assert_eq!(target_with_reserve(budget, 768 << 20), budget - (768 << 20));
+        assert_eq!(target_with_reserve(4 * GIB, 2048 << 20), 4 * GIB - (512 << 20));
+        assert_eq!(target_with_reserve(0, u64::MAX), 0);
+        assert_eq!(parse_reserve(None), 0);
+        assert_eq!(parse_reserve(Some("0")), 0);
+        assert_eq!(parse_reserve(Some("invalid")), 0);
+        assert_eq!(parse_reserve(Some(" 768 ")), 768 << 20);
+        assert_eq!(parse_reserve(Some("1")), 256 << 20);
+        assert_eq!(parse_reserve(Some("999999")), 2048 << 20);
+    }
+
+    #[test]
+    fn budget_window_records_peaks_and_resets() {
+        let f = Figures { budget: 10 * GIB, system: 10 * GIB, used: 8 * GIB };
+        let mut window = BudgetWindow::EMPTY;
+        assert!(window.observe(1, Some(f), 0).is_none());
+        let peak = Figures { budget: 9 * GIB, used: 11 * GIB, ..f };
+        assert!(window.observe(2, Some(peak), 0).is_none());
+        let (_, report) = window.observe(SUMMARY_FRAMES, Some(f), 0).unwrap();
+        assert_eq!(report.peak_used, 11 * GIB);
+        assert_eq!(report.min_budget, Some(9 * GIB));
+        assert_eq!(report.min_headroom_mb, Some(-2048));
+        assert_eq!(window, BudgetWindow::EMPTY);
+    }
 
     #[test]
     fn unavailable_budget_does_not_refuse_heap_growth() {

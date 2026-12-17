@@ -287,6 +287,18 @@ static POOLS: [Mutex<Pool>; KINDS] =
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
+/// Snapshot capacity and unused bytes without waiting for placement or
+/// holding two pool locks at once. Omit a busy pool from this sample.
+pub(crate) fn geometry_stats() -> (Option<[u64; 2]>, Option<u64>) {
+    fn space(kind: Kind) -> Option<[u64; 2]> {
+        let pool = POOLS[kind as usize].try_lock().ok()?;
+        Some(pool.heaps.iter().flatten().fold([0, 0], |[total, free], heap| {
+            [total + heap.size, free + heap.free_bytes]
+        }))
+    }
+    (space(Kind::CardGeometryTiles), space(Kind::Card).map(|s| s[1]))
+}
+
 fn pool(kind: Kind) -> std::sync::MutexGuard<'static, Pool> {
     POOLS[kind as usize].lock().unwrap_or_else(|e| e.into_inner())
 }
