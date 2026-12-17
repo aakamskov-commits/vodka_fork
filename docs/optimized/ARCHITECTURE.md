@@ -1,0 +1,28 @@
+# Migration decisions
+
+See [port attribution and source commits](../../scripts/optimized/BACKPORTS.md).
+These decisions are relative to 67b5b6b and upstream 6a4f304.
+
+| Area | Decision | Reason |
+| --- | --- | --- |
+| #2669, #2757, #3033 | Port with regression tests | Card-only detail recovery, missed copy activity and cached RR refusal checks remain distinct |
+| #3020 | Port | Release completed idle upload buffers after unlocking, including low-RAM recovery |
+| #2770, #3583, #3308 | Port | Maintenance scan grouping, hitch attribution and signed accounting gap supplement the release counters |
+| Moonshine FG | Adapt | Invoke after the inactive path and before DLSS dispatch. Keep epoch, completion, queued Arc owners and warm identity checks |
+| #2457 and 4 MiB geometry experiment | Use release | Producer-separated reusable slots, zeroing and retirement replace the old copy bins. CardGeometryTiles now has its own sizing and lifetime |
+| #961, #2817, #3242, #3265 | Use release | Submission, alias and retirement paths changed. Avoid layering older ownership rules on top |
+| #2967, #2858, #3299 | Defer | DirectStorage pressure eviction, pager admission and region tracking need fresh concurrency comparisons |
+| #3009, #3089, #2964, #3277 | Defer | Separate upload admission, address space, placed RT and native allocator experiments need isolated measurements |
+| #2874, #2946, #2976 | Defer | Cache and live pipeline sharing need separate preparation and concurrency coverage |
+| #2966 | Defer | GPU timestamps change measurement overhead. Retain the release hitch counters |
+| #3213 | Keep release translator | The older promoted CBV workaround changes translation identity and ping-pong policy. Retest NVIDIA motion |
+
+A zero budget gives no policy signal. A valid sample still charges heap growth,
+in-flight slab reservations and intervening placements. Keep the upstream copy
+cap separate from the optional fork margin. Budget extrema can occur at
+different times. Only min_headroom_mb pairs each sample with its own limit.
+
+Geometry and general pool snapshots use separate nonblocking locks. Missing
+values mean unavailable. The analyzer maps the release slab counters to the
+older field names. Signed DXGI differences, logical copy bytes and RT slab
+usage can overlap. They do not establish a leak by themselves.
