@@ -228,20 +228,18 @@ fn replacement_inputs() {
 // checksum tool, with file names passed as data, never as shell code.
 fn sha256(dir: &Path, names: &[String]) -> Vec<String> {
     #[cfg(windows)]
-    let output = Command::new("powershell.exe")
+    // Use the CI Python 3 interpreter without depending on the runner's
+    // PowerShell module path or passing a script through a nested shell.
+    let output = Command::new("python")
         .current_dir(dir)
         .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            r#"$ErrorActionPreference = 'Stop'
-            foreach ($name in $env:VODKA_HASH_FILES.Split('|')) {
-                (Get-FileHash -LiteralPath $name -Algorithm SHA256).Hash.ToLowerInvariant()
-            }"#,
+            "-I",
+            "-c",
+            "import hashlib, pathlib, sys\nfor name in sys.argv[1:]: print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest())",
         ])
-        .env("VODKA_HASH_FILES", names.join("|"))
+        .args(names)
         .output()
-        .unwrap();
+        .expect("Python 3 is required for the Windows replacement hash check");
     #[cfg(not(windows))]
     let output = Command::new("sha256sum")
         .current_dir(dir)

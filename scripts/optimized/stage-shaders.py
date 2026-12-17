@@ -52,6 +52,18 @@ def stage(files, target):
     print(f"Staged {len(updates)} differing DXIL files. Verified {len(files)} release members.")
 
 
+def verify_package(files, package):
+    with zipfile.ZipFile(package) as z:
+        names = [name for name in z.namelist() if name.startswith("shader-replace/")]
+        expected = {"shader-replace/" + name: data for name, data in files.items()}
+        if sorted(names) != sorted(expected):
+            raise ValueError("Missing, extra or duplicate replacement in portable ZIP")
+        for name in names:
+            if z.read(name) != expected[name]:
+                raise ValueError(f"Portable ZIP has different bytes for {name}")
+    print(f"Matched {len(names)} portable ZIP entries to the official archive.")
+
+
 if __name__ == "__main__":
     for path, oid in INPUTS.items():
         actual = subprocess.check_output(["git", "rev-parse", "HEAD:" + path], text=True).strip()
@@ -61,4 +73,7 @@ if __name__ == "__main__":
     launcher = Path("launcher/src-tauri/src/pcsetup.rs").read_text(encoding="utf-8")
     if f'const SHADER_PACK_SHA256: &str = "{fingerprint(files)}";' not in launcher:
         sys.exit("The verified release pack does not match the launcher fingerprint")
-    stage(files, Path("target/shader-replace"))
+    if len(sys.argv) == 3:
+        verify_package(files, Path(sys.argv[2]))
+    else:
+        stage(files, Path("target/shader-replace"))

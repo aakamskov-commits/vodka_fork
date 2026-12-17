@@ -20,3 +20,8 @@ The published v0.7.7 ZIP passed the full local replacement hash test. CI
 repackages with verified DXIL and also runs the launcher's two normally
 ignored release-pack checks. Inspect scripts/optimized/BACKPORTS.md before
 changing shader inputs or the upstream release.
+
+Windows release hash tests use Python 3 in isolated mode for SHA-256. CI
+compares the final ZIP directly to the pinned archive as a second check,
+including the exact member list and the guarded NVIDIA variant. A local
+tampering fixture failed both checks on the modified DXIL as expected.

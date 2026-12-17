@@ -82,6 +82,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/build-release.ps1 -SkipBuild -SkipInstaller
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B scripts/optimized/stage-shaders.py $upstream dist/vodka-win64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash dist/vodka-win64.zip -Algorithm SHA256).Hash
           if ((Get-Content dist/SHA256SUMS.txt) -notcontains "$hash  vodka-win64.zip") {
             throw "Portable ZIP checksum missing or incorrect"

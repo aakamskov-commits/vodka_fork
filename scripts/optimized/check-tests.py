@@ -7,6 +7,7 @@ import sys
 selection = " ".join(sys.argv[1:])
 failed = []
 passed = False
+panic_lines = 0
 with subprocess.Popen(
     ["cargo", "test", "--locked", *sys.argv[1:]], stdout=subprocess.PIPE,
     stderr=subprocess.STDOUT,
@@ -18,6 +19,11 @@ with subprocess.Popen(
         match = re.match(rb"^test ([\w:]+) \.\.\. FAILED", line)
         if match:
             failed.append(match[1].decode("ascii"))
+        if b"panicked at " in line:
+            panic_lines = 5
+        if panic_lines:
+            failed.append(line.decode("utf-8", errors="replace").strip()[:300])
+            panic_lines -= 1
         if line.startswith(b"error["):
             failed.append(line.decode("utf-8", errors="replace").strip())
     code = process.wait()
