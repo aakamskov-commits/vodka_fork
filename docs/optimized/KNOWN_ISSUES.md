@@ -2,7 +2,7 @@
 
 - A changed translator and executable can invalidate parts of preparation even
   though both versions use VSH5. Keep caches and verify a second startup.
-- Check clothing flicker on NVIDIA before considering another translator change.
+- Check clothing and vehicle material flicker on NVIDIA with the #3894 candidate.
 - Cutscene and fast traversal pressure need repeatable measurements. A short
   spike alone does not distinguish delayed release, fragmentation and a leak.
 - Test active FG trimming with repeated toggles, resize and queued frames.

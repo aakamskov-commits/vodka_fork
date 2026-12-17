@@ -3,7 +3,7 @@ name: Optimized Windows test build
 on:
   push:
     branches:
-      - optimized/0.7.7-integration
+      - optimized/0.7.7-nvidia-flicker
   workflow_dispatch:
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
             'heaps::tests', 'ownedslab::tests', 'allocators::tests', 'texheap::tests',
             'dlssfg::tests', 'lease_tests', 'pipeline::manifest::tests',
             'mips::maintenance::', 'descriptor::shader_heap_tests', 'host::hitch_',
-            'compaction_', 'shader_cache::tests'
+            'compaction_', 'shader_cache::tests', 'vendor::tests'
           )) {
             python scripts/optimized/check-tests.py -p larp-gpu --lib $filter
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -68,6 +68,14 @@ jobs:
         run: |
           python scripts/optimized/check-tests.py -p larp-shader --lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/optimized/check-tests.py -p larp-shader --test key
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($features in @('host', 'host,diagnostics')) {
+            foreach ($filter in @('promoted_cbv_', 'only_nvidia_graphics_stages_add_the_host_zero')) {
+              python scripts/optimized/check-tests.py -p larp-shader --lib --features $features $filter
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
           python scripts/optimized/check-tests.py -p larp-gpu --test v072_cache_compat -- --skip shipped_replacements
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable Windows package
@@ -104,7 +112,7 @@ jobs:
       - name: Upload test package (not a public release)
         uses: actions/upload-artifact@v4
         with:
-          name: vodka-optimized-windows-${{ github.sha }}
+          name: vodka-optimized-nvidia-flicker-${{ github.sha }}
           path: |
             dist/vodka-win64.zip
             dist/SHA256SUMS.txt

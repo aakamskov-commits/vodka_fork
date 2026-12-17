@@ -1,5 +1,15 @@
 # Optimized 0.7.7 test package
 
+## NVIDIA material flicker candidate
+
+Compare against 833a1f1. Keep DLSS FG, RR, HDR, resolution, quality and all
+driver settings fixed. Leave LARP_PROMOTE_BINDINGS and LARP_PINGPONG_EXCHANGE
+unset for the first comparison. The translator changed. Allow preparation to
+finish, then check a warm restart. Preserve the existing caches. Observe the
+same clothing and vehicle paint from the same moving camera in both runs.
+If a colour swap recurs, note the time and object. Keep the old folder for
+rollback. This candidate leaves reflection exchange and memory policy alone.
+
 Extract dist/vodka-win64.zip into a fresh directory. Keep the matching
 shader-replace directory intact. Preserve saves and caches. Use the same
 driver, game data, authorized runtime DLLs and graphics settings for both runs.

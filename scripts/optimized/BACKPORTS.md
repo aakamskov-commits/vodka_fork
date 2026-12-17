@@ -31,3 +31,14 @@ release pack. Keep all per-file guards and the tampering test intact.
 CI checks the source tree identities and the download digest. It stages only
 replacement DXIL from that release when compiler outputs differ. Metadata
 must match byte for byte. Both executables are built from the fork.
+
+## NVIDIA material flicker
+
+[PR #3894](https://github.com/skuza-oss/vodka/pull/3894) by subbon, adapted
+from [#3213](https://github.com/skuza-oss/vodka/pull/3213) by shiroaki193.
+Cherry-picked 03139e6 and 5493e68ee412ca75edc918e17c1fde813d3ca9b6 from
+the v0.7.7 base under GPL-3.0-or-later. See [#2396](https://github.com/skuza-oss/vodka/issues/2396).
+The source fingerprint in the compatibility test comes from that exact
+revision. Individual replacement checksums, disk formats and driver cache
+keys are unchanged. The five release digest tables refer to older sources,
+so the cache falls back to source keys. Expect a preparation pass on any GPU.

@@ -34,7 +34,7 @@ Follow the [PR template](.github/pull_request_template.md). Lead with the proble
 ## VODKA Optimized
 
 Read docs/optimized/STATUS.md and TEST_MATRIX.md before changing the integration.
-Use optimized/0.7.7-integration for this line. Preserve main, 0.7.6 and historical
+Use optimized/0.7.7-nvidia-flicker for this test. Preserve main, both integration branches and historical
 experiments. Report to the owner in Russian. Use English for code and commits.
 Preserve quality, HDR, RT, RR and FG controls. Verify dependencies, attribution,
 cache identity and GPU resource lifetimes for each port. Never weaken a test or

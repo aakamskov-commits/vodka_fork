@@ -26,3 +26,13 @@ Geometry and general pool snapshots use separate nonblocking locks. Missing
 values mean unavailable. The analyzer maps the release slab counters to the
 older field names. Signed DXGI differences, logical copy bytes and RT slab
 usage can overlap. They do not establish a leak by themselves.
+
+## NVIDIA candidate after the initial migration
+
+Adopt only the material fix from #3213 via #3894. In both preparation and play,
+user_zero_wanted gates the existing host zero on NVIDIA graphics stages.
+For promoted table CBVs, add it to literal rows or add it in 16-byte units
+before dynamic row selection. Preserve original root CBVs, compute behavior,
+binding promotion and the release ping-pong setting. The latter affects a
+separate reflection issue. Avoid changing replacements or quad masks in
+the same comparison. See [credits](../../scripts/optimized/BACKPORTS.md).

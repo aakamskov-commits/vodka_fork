@@ -25,3 +25,10 @@ Windows release hash tests use Python 3 in isolated mode for SHA-256. CI
 compares the final ZIP directly to the pinned archive as a second check,
 including the exact member list and the guarded NVIDIA variant. A local
 tampering fixture failed both checks on the modified DXIL as expected.
+
+For the NVIDIA candidate, verify the scalar and vector DXIL row operands
+with the zero enabled and disabled, the adapter and compute exclusions,
+source fallback, shader key coverage and the original 183 replacement hashes.
+Run focused shader tests with host and host plus diagnostics on Windows.
+Compare warm restarts with 833a1f1 and record material changes under camera
+motion separately from reflection trails and whole-frame artifacts.
