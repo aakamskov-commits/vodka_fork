@@ -30,3 +30,14 @@ python -I -B scripts/virage/compare-virage-runs.py A B --review review.json --js
 ## Pull requests
 
 Follow the [PR template](.github/pull_request_template.md). Lead with the problem and provide verification. Credit upstream contributors and link the original work. End every PR with **AI Disclosure**. Name each model and harness that implemented the change, including code-writing delegates. Use reported execution metadata. Separate reviewers and omit a model used only to write the description from implementation credit. Never guess a model. State explicitly when no AI was used.
+
+## VODKA Optimized
+
+Read docs/optimized/STATUS.md and TEST_MATRIX.md before changing the integration.
+Use optimized/0.8.1-integration for this test. Preserve main, older branches and historical
+experiments. Report to the owner in Russian. Use English for code and commits.
+Preserve quality, HDR, RT, RR and FG controls. Verify dependencies, attribution,
+cache identity and GPU resource lifetimes for each port. Never weaken a test or
+cache pin to obtain a build. Require Windows CI for the exact revision before
+sharing a test binary. Keep raw logs private. No official releases, paid services,
+destructive changes or access to the owner's computer without agreement.
