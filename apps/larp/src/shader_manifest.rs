@@ -394,6 +394,24 @@ fn compare(old: &Manifest, new: &Manifest) -> bool {
     old == new
 }
 
+// Only for the private 0.8.1 build with #3894. Never re-label upstream
+// translation results with the modified translator's source digest.
+pub(crate) fn verify_source_fallback() -> Result<()> {
+    const STOCK: &str = "f7ddeb45223fe888d291c3aefbb331f2d821be8552c5f88d6d3aa5a53dcb6539";
+    const OPTIMIZED: &str = "c63185719e13e4075e65c8afc1a2ba45f09bbc45269e0a9bf0e98ec411e96524";
+    let table = key::manifest().context("missing or invalid embedded translation manifest")?;
+    ensure!(table.sources == STOCK, "unrecognized stock translation manifest");
+    ensure!(key::SOURCES_DIGEST == OPTIMIZED, "unrecognized optimized translator");
+    ensure!(table.profiles.len() == key::PROFILES.len(), "incomplete stock manifest");
+    for (index, profile) in table.profiles.iter().enumerate() {
+        let select = |sources| table.profile_for(sources, &profile.signature, &profile.settings);
+        ensure!(select(STOCK) == Some(index as u16), "invalid stock profile");
+        ensure!(select(key::SOURCES_DIGEST).is_none(), "unsafe stock profile reuse");
+    }
+    println!("Verified source-key fallback for {} profiles", table.profiles.len());
+    Ok(())
+}
+
 pub(crate) fn key(diff: Option<PathBuf>, require_equal: bool) -> Result<()> {
     let table = key::manifest().context("missing or invalid embedded translation manifest")?;
     ensure!(

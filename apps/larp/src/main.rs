@@ -214,6 +214,9 @@ enum Command {
         diff: Option<PathBuf>,
         #[arg(long, requires = "diff")]
         require_equal: bool,
+        /// Validate the Optimized test build's pinned source-key fallback.
+        #[arg(long, conflicts_with = "diff")]
+        verify_source_fallback: bool,
     },
     /// Pre-warm the gameplay disk shader cache (`LARP_CACHE_DIR/shaders`)
     /// using the exact same host device limits and cache key as `vodka run`.
@@ -406,7 +409,13 @@ fn main() -> Result<()> {
             });
             shader_manifest::run(paths, out, check, jobs, validation_cache)
         }
-        Command::ShaderKey { diff, require_equal } => shader_manifest::key(diff, require_equal),
+        Command::ShaderKey { diff, require_equal, verify_source_fallback } => {
+            if verify_source_fallback {
+                shader_manifest::verify_source_fallback()
+            } else {
+                shader_manifest::key(diff, require_equal)
+            }
+        }
         Command::PrepareShaders {
             paths,
             console,

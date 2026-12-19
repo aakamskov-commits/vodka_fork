@@ -18,6 +18,9 @@ Optional rustup toolchain for vodka.exe only (for example, stable).
 .PARAMETER SkipBuild
 Packages existing builds. Both must carry a build ID of the current commit, from the same run
 of this script.
+.PARAMETER OptimizedShaderArchive
+Verified upstream archive for a portable Optimized CI build. Requires the
+pinned source-key fallback and the standard replacement fingerprint.
 .PARAMETER SkipManifestCheck
 For packaging tests with dummy executables only. Requires -SkipBuild.
 .PARAMETER SkipInstaller
@@ -51,6 +54,7 @@ param(
     [switch]$AllowDirty,
     [string]$PgoProfdata,
     [string]$Toolchain,
+    [string]$OptimizedShaderArchive,
     [switch]$SkipManifestCheck,
     [switch]$Help
 )
@@ -59,6 +63,9 @@ $ErrorActionPreference = 'Stop'
 if ($Help) {
     Get-Help $PSCommandPath -Detailed
     return
+}
+if ($OptimizedShaderArchive -and ($SkipBuild -or $SkipManifestCheck -or -not $SkipInstaller -or $WithLinux)) {
+    throw 'Optimized shader verification requires a fresh portable Windows test build.'
 }
 if ($SkipManifestCheck -and -not $SkipBuild) {
     throw '-SkipManifestCheck requires -SkipBuild and is only for packaging tests.'
@@ -409,13 +416,24 @@ if (-not $SkipManifestCheck) {
     }
     Invoke-Build $repo $cleanEnv {
         $PSNativeCommandUseErrorActionPreference = $false
-        & $exe shader-key
+        if ($OptimizedShaderArchive) {
+            & $exe shader-key --verify-source-fallback
+        } else {
+            & $exe shader-key
+        }
         if ($LASTEXITCODE -ne 0) {
             throw "vodka.exe shader-key failed (exit $LASTEXITCODE). The embedded translation manifest is stale or invalid. Regenerate it with shader-manifest and rebuild vodka.exe before packaging."
         }
     }
 }
 Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
+
+if ($OptimizedShaderArchive) {
+    Invoke-Build $repo @{} {
+        python -B scripts/optimized/stage-shaders.py $OptimizedShaderArchive
+        if ($LASTEXITCODE -ne 0) { throw 'Optimized replacement staging failed.' }
+    }
+}
 
 # build.rs writes shader output below the checkout, independent of CARGO_TARGET_DIR.
 $shaderSource = Join-Path $repo 'shaders\replace'
