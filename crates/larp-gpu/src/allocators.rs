@@ -388,6 +388,11 @@ const RETIRED: usize = 5;
 /// released for their age ([`retires`]).
 static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
+/// Lifetime counts only. Never drain the per-frame diagnostics here.
+pub(crate) fn lifetime_counts() -> [u64; 2] {
+    [ALIVE, RETIRED].map(|i| COUNTS[i].load(Relaxed))
+}
+
 /// A submission did not send a host list: it was given back with nothing
 /// recorded since (a title list submitted again with no reset).
 pub(crate) fn skipped() {
